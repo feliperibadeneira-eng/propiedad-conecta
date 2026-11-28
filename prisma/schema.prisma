@@ -185,6 +185,7 @@ model User {
   contactReleaseRequestsDecided ContactReleaseRequest[] @relation("ContactReleaseDecidedBy")
   refundRequestsMade            RefundRequest[]         @relation("RefundRequestedBy")
   refundRequestsDecided         RefundRequest[]         @relation("RefundDecidedBy")
+  refundAuditsCompleted         RefundAudit[]           @relation("RefundAuditCompletedBy")
 
   @@index([role])
 }
@@ -678,9 +679,57 @@ model RefundRequest {
   leadPurchase LeadPurchase @relation(fields: [leadPurchaseId], references: [id], onDelete: Cascade)
   requestedBy  User         @relation("RefundRequestedBy", fields: [requestedByUserId], references: [id])
   decidedBy    User?        @relation("RefundDecidedBy", fields: [decidedByUserId], references: [id], onDelete: SetNull)
+  audit        RefundAudit?
 
   @@index([leadPurchaseId])
   @@index([status])
+}
+
+// Auditoría administrativa obligatoria de UN intento de devolución — la
+// clave es RefundRequest.id (1:1), no leadPurchaseId: un lead con varios
+// intentos tiene una RefundAudit por intento, nunca se reutiliza ni se
+// borra la de uno anterior. approveRefund/rejectRefund exigirán
+// completedAt no nulo, con los checks que corresponda según
+// RefundRequest.category, antes de decidir (etapa futura, no
+// implementada en esta migración).
+//
+// onDelete: Restrict en ambas relaciones (RefundRequest y User), a
+// propósito, en vez del SetNull que usan el resto de los campos
+// "quién decidió" de este archivo (RefundRequest.decidedBy,
+// ContactReleaseRequest.decidedBy, CreditPurchaseRequest.reviewer): esta
+// fila es evidencia de que una revisión ocurrió, no solo una conveniencia
+// de atribución — preferimos que un borrado falle de forma ruidosa antes
+// que perder en silencio la reclamación auditada o la identidad de quién
+// la completó. En la práctica hoy esto es defensivo: ningún flujo del
+// proyecto borra un RefundRequest ni un User (ver el mismo razonamiento en
+// el comentario de ConversationMessage.sender).
+model RefundAudit {
+  refundRequestId String @id
+
+  // Checklist mínimo: cada columna es independiente y se puede marcar o
+  // desmarcar libremente mientras completedAt sea null. Qué subconjunto es
+  // obligatorio según la categoría de la reclamación se decide en código
+  // (función pura isAuditComplete, etapa futura), no en el esquema.
+  reviewedClaimInfo         Boolean @default(false)
+  reviewedOriginalRequest   Boolean @default(false)
+  reviewedConversation      Boolean @default(false)
+  reviewedOperationHistory  Boolean @default(false)
+  reviewedContactReveal     Boolean @default(false)
+  reviewedPaymentAndCredits Boolean @default(false)
+
+  // Hallazgos libres del admin — separado de decisionReason (que vive en
+  // RefundRequest y pertenece a la decisión, no a la investigación).
+  notes String?
+
+  startedAt         DateTime  @default(now())
+  updatedAt         DateTime  @updatedAt
+  completedAt       DateTime?
+  completedByUserId String?
+
+  refundRequest RefundRequest @relation(fields: [refundRequestId], references: [id], onDelete: Restrict)
+  completedBy   User?         @relation("RefundAuditCompletedBy", fields: [completedByUserId], references: [id], onDelete: Restrict)
+
+  @@index([completedAt])
 }
 
 // ---------- Conversación ----------
