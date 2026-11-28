@@ -24,3 +24,6 @@ next-env.d.ts
 # prisma generated client
 /src/generated
 .vercel
+
+# marketing assets (screenshots for ads, etc.) — kept outside the repo
+/marketing/
