@@ -19,6 +19,7 @@ import {
   refundReasonSchema,
   refundEvidenceSchema,
   decisionReasonSchema,
+  refundAuditNotesSchema,
 } from "@/lib/validators/refund";
 import {
   OCCUPYING_STATUSES,
@@ -1204,6 +1205,18 @@ export async function approveRefund(params: {
     });
     if (!request) throw new PurchaseError("Solicitud de devolución no encontrada.");
 
+    // completedAt es inmutable una vez fijado (ver updateRefundAuditChecklist),
+    // así que este chequeo no necesita el lock de LeadPurchase para ser
+    // seguro: nada puede "des-completar" la auditoría entre esta lectura y
+    // el CAS de más abajo.
+    const audit = await tx.refundAudit.findUnique({
+      where: { refundRequestId: request.id },
+      select: { completedAt: true },
+    });
+    if (!audit?.completedAt) {
+      throw new PurchaseError("Tenés que completar la auditoría antes de aprobar esta solicitud.");
+    }
+
     const rows = await tx.$queryRaw<
       { id: string; requestId: string; agentId: string; status: LeadPurchaseStatus; creditsUsed: number }[]
     >`SELECT id, "requestId", "agentId", status, "creditsUsed" FROM "LeadPurchase" WHERE id = ${request.leadPurchaseId} FOR UPDATE`;
@@ -1305,6 +1318,15 @@ export async function rejectRefund(params: {
     });
     if (!request) throw new PurchaseError("Solicitud de devolución no encontrada.");
 
+    // Mismo chequeo y mismo razonamiento que en approveRefund.
+    const audit = await tx.refundAudit.findUnique({
+      where: { refundRequestId: request.id },
+      select: { completedAt: true },
+    });
+    if (!audit?.completedAt) {
+      throw new PurchaseError("Tenés que completar la auditoría antes de rechazar esta solicitud.");
+    }
+
     const rows = await tx.$queryRaw<
       { id: string; requestId: string; status: LeadPurchaseStatus }[]
     >`SELECT id, "requestId", status FROM "LeadPurchase" WHERE id = ${request.leadPurchaseId} FOR UPDATE`;
@@ -1359,4 +1381,95 @@ export async function rejectRefund(params: {
   // recomputeRequestStatus queda fuera a propósito — ver el comentario
   // equivalente en requestRefund.
   await recomputeRequestStatus(result.requestId);
+}
+
+// ---------- Auditoría de devolución (RefundAudit, Etapa 2) ----------
+//
+// Checklist mínimo uniforme: isAuditComplete exige los 6 ítems para las 3
+// categorías por igual — decisión explícita (más simple, más segura), no
+// un descuido; no hay hoy una regla distinta por RefundRequest.category.
+// Se puede refinar después sin romper la firma de estas funciones.
+
+export type RefundAuditChecklist = {
+  reviewedClaimInfo: boolean;
+  reviewedOriginalRequest: boolean;
+  reviewedConversation: boolean;
+  reviewedOperationHistory: boolean;
+  reviewedContactReveal: boolean;
+  reviewedPaymentAndCredits: boolean;
+};
+
+export function isAuditComplete(audit: RefundAuditChecklist): boolean {
+  return (
+    audit.reviewedClaimInfo &&
+    audit.reviewedOriginalRequest &&
+    audit.reviewedConversation &&
+    audit.reviewedOperationHistory &&
+    audit.reviewedContactReveal &&
+    audit.reviewedPaymentAndCredits
+  );
+}
+
+// Marca/desmarca ítems del checklist y/o actualiza notes. CAS sobre
+// completedAt: null — una vez completada, la auditoría es inmutable (mismo
+// criterio que decisionReason en RefundRequest), así que esta función no
+// puede alterarla ni por error.
+export async function updateRefundAuditChecklist(params: {
+  refundRequestId: string;
+  patch: Partial<RefundAuditChecklist> & { notes?: string | null };
+}): Promise<void> {
+  const parsedNotes =
+    params.patch.notes === undefined
+      ? undefined
+      : refundAuditNotesSchema.safeParse(params.patch.notes ?? "");
+  if (parsedNotes && !parsedNotes.success) {
+    throw new PurchaseError(parsedNotes.error.issues[0]?.message ?? "Notas inválidas.");
+  }
+
+  const cas = await prisma.refundAudit.updateMany({
+    where: { refundRequestId: params.refundRequestId, completedAt: null },
+    data: {
+      ...params.patch,
+      notes: parsedNotes ? parsedNotes.data || null : undefined,
+    },
+  });
+  if (cas.count === 0) {
+    throw new PurchaseError("Esta auditoría ya fue completada, o no existe para esta solicitud.");
+  }
+}
+
+// Completa la auditoría: exige isAuditComplete sobre el estado actual del
+// checklist, y fija completedAt/completedByUserId con el mismo CAS
+// (completedAt: null) que updateRefundAuditChecklist, para que dos admins
+// no puedan completarla dos veces.
+export async function completeRefundAudit(params: {
+  refundRequestId: string;
+  adminUserId: string;
+}): Promise<void> {
+  const audit = await prisma.refundAudit.findUnique({
+    where: { refundRequestId: params.refundRequestId },
+  });
+  if (!audit) {
+    throw new PurchaseError("Todavía no empezaste la auditoría de esta solicitud.");
+  }
+  if (!isAuditComplete(audit)) {
+    throw new PurchaseError(
+      "Tenés que marcar los 6 ítems del checklist antes de completar la auditoría.",
+    );
+  }
+
+  const cas = await prisma.refundAudit.updateMany({
+    where: { refundRequestId: params.refundRequestId, completedAt: null },
+    data: { completedAt: new Date(), completedByUserId: params.adminUserId },
+  });
+  if (cas.count === 0) {
+    throw new PurchaseError("Esta auditoría ya fue completada.");
+  }
+
+  await logAudit({
+    userId: params.adminUserId,
+    action: "REFUND_AUDIT_COMPLETED",
+    entityType: "RefundRequest",
+    entityId: params.refundRequestId,
+  });
 }

@@ -6,6 +6,7 @@ import { z } from "zod";
 const MAX_REASON_LENGTH = 1000;
 const MAX_EVIDENCE_LENGTH = 2000;
 const MAX_DECISION_REASON_LENGTH = 1000;
+const MAX_AUDIT_NOTES_LENGTH = 2000;
 
 export const refundCategorySchema = z.enum([
   "NO_RESPONSE",
@@ -47,3 +48,11 @@ export const decisionReasonSchema = z
     MAX_DECISION_REASON_LENGTH,
     `El motivo no puede superar los ${MAX_DECISION_REASON_LENGTH} caracteres.`,
   );
+
+// Hallazgos libres del admin durante la auditoría (RefundAudit.notes) —
+// opcional, sin mínimo, mismo criterio que refundEvidenceSchema.
+export const refundAuditNotesSchema = z
+  .string()
+  .trim()
+  .max(MAX_AUDIT_NOTES_LENGTH, `Las notas no pueden superar los ${MAX_AUDIT_NOTES_LENGTH} caracteres.`)
+  .optional();

@@ -9,7 +9,15 @@ import assert from "node:assert/strict";
 import { prisma } from "../db";
 import { hashPassword } from "../password";
 import { getMarketplaceMetrics, ecuadorTodayStart, listRefundRequests } from "./admin";
-import { purchaseWithCredits, requestRefund, approveRefund, rejectRefund } from "./purchase";
+import {
+  purchaseWithCredits,
+  requestRefund,
+  approveRefund,
+  rejectRefund,
+  updateRefundAuditChecklist,
+  completeRefundAudit,
+  type RefundAuditChecklist,
+} from "./purchase";
 import { createProperty } from "./properties";
 import { shareProperty } from "./propertyShares";
 
@@ -71,6 +79,12 @@ async function makeAgent(credits: number) {
 }
 
 after(async () => {
+  // RefundAudit tiene onDelete: Restrict a propósito (ver schema.prisma) —
+  // hay que borrarla explícitamente antes de la cascada, o el deleteMany
+  // de PropertyRequest falla.
+  await prisma.refundAudit.deleteMany({
+    where: { refundRequest: { leadPurchase: { requestId: { in: createdRequestIds } } } },
+  });
   await prisma.propertyRequest.deleteMany({
     where: { id: { in: createdRequestIds } },
   });
@@ -277,6 +291,57 @@ async function makeAdmin() {
   return makeUser("ADMIN");
 }
 
+// approveRefund/rejectRefund exigen una auditoría completa (Etapa 2) — ver
+// el helper equivalente en purchase.test.ts.
+const FULL_CHECKLIST: RefundAuditChecklist = {
+  reviewedClaimInfo: true,
+  reviewedOriginalRequest: true,
+  reviewedConversation: true,
+  reviewedOperationHistory: true,
+  reviewedContactReveal: true,
+  reviewedPaymentAndCredits: true,
+};
+async function completeAuditFor(refundRequestId: string, adminUserId: string) {
+  await prisma.refundAudit.create({ data: { refundRequestId } });
+  await updateRefundAuditChecklist({ refundRequestId, patch: FULL_CHECKLIST });
+  await completeRefundAudit({ refundRequestId, adminUserId });
+}
+
+test("listRefundRequests: crea una RefundAudit en blanco para toda solicitud PENDING, sin pisar una ya existente", async () => {
+  const { request } = await makeBuyerWithRequest("COMPRAR");
+  const { user: agentUser, profile: agentProfile } = await makeAgent(50);
+  const purchase = await purchaseWithCredits({
+    agentUserId: agentUser.id,
+    agentProfileId: agentProfile.id,
+    requestId: request.id,
+  });
+  const refundRequest = await requestRefund({
+    agentProfileId: agentProfile.id,
+    agentUserId: agentUser.id,
+    leadPurchaseId: purchase.id,
+    category: "LEAD_QUALITY",
+    reason: "Lead duplicado",
+  });
+
+  await listRefundRequests();
+  const auditAfterFirstList = await prisma.refundAudit.findUniqueOrThrow({
+    where: { refundRequestId: refundRequest.id },
+  });
+  assert.equal(auditAfterFirstList.reviewedClaimInfo, false);
+
+  // Una segunda llamada (ej. el admin recarga la página) no debe pisar lo
+  // que ya se guardó en el checklist.
+  await updateRefundAuditChecklist({
+    refundRequestId: refundRequest.id,
+    patch: { reviewedClaimInfo: true },
+  });
+  await listRefundRequests();
+  const auditAfterSecondList = await prisma.refundAudit.findUniqueOrThrow({
+    where: { refundRequestId: refundRequest.id },
+  });
+  assert.equal(auditAfterSecondList.reviewedClaimInfo, true, "no debe haberse reseteado");
+});
+
 test("listRefundRequests: una solicitud pendiente aparece con su categoría, motivo y evidencia", async () => {
   const { request, user: buyerUser } = await makeBuyerWithRequest("COMPRAR");
   const { user: agentUser, profile: agentProfile } = await makeAgent(50);
@@ -321,6 +386,7 @@ test("listRefundRequests: una reclamación rechazada sigue visible (antes desapa
     reason: "Lead duplicado",
   });
   const admin = await makeAdmin();
+  await completeAuditFor(refundRequest.id, admin.id);
   await rejectRefund({
     adminUserId: admin.id,
     refundRequestId: refundRequest.id,
@@ -352,6 +418,7 @@ test("listRefundRequests: varios intentos sobre la misma compra se muestran como
     category: "LEAD_QUALITY",
     reason: "Primer intento, lead duplicado",
   });
+  await completeAuditFor(firstAttempt.id, admin.id);
   await rejectRefund({
     adminUserId: admin.id,
     refundRequestId: firstAttempt.id,
@@ -365,6 +432,7 @@ test("listRefundRequests: varios intentos sobre la misma compra se muestran como
     category: "PLATFORM_ERROR",
     reason: "Segundo intento, cobro duplicado por error de la plataforma",
   });
+  await completeAuditFor(secondAttempt.id, admin.id);
   await approveRefund({
     adminUserId: admin.id,
     refundRequestId: secondAttempt.id,

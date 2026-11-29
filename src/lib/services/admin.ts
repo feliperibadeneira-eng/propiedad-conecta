@@ -95,6 +95,21 @@ export async function listPayments() {
 // solo puede valer uno de REFUND_REQUESTED/REFUNDED/CLOSED a la vez — y
 // rejectRefund ya no deja CLOSED, así que los rechazos se perdían).
 export async function listRefundRequests() {
+  // Asegura que toda solicitud PENDING tenga su fila de RefundAudit (Etapa
+  // 2) antes de listar, para que la página siempre tenga algo que mostrar
+  // y editar — createMany + skipDuplicates es idempotente, nunca pisa una
+  // fila existente ni su completedAt.
+  const pending = await prisma.refundRequest.findMany({
+    where: { status: "PENDING" },
+    select: { id: true },
+  });
+  if (pending.length > 0) {
+    await prisma.refundAudit.createMany({
+      data: pending.map((r) => ({ refundRequestId: r.id })),
+      skipDuplicates: true,
+    });
+  }
+
   return prisma.refundRequest.findMany({
     include: {
       leadPurchase: {
@@ -105,6 +120,7 @@ export async function listRefundRequests() {
       },
       requestedBy: true,
       decidedBy: true,
+      audit: { include: { completedBy: true } },
     },
     orderBy: { requestedAt: "desc" },
   });
