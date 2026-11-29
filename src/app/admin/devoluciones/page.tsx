@@ -93,11 +93,27 @@ export default async function AdminRefundsPage() {
                 )}
 
                 {r.status !== "PENDING" && (
-                  <p className="mt-2 text-xs text-muted-2">
-                    Decidida el {r.decidedAt ? formatDate(r.decidedAt) : "—"}
-                    {r.decidedBy ? ` por ${r.decidedBy.name}` : ""}
-                    {r.decisionReason ? ` · Motivo de la decisión: ${r.decisionReason}` : ""}
-                  </p>
+                  <div className="mt-2 space-y-2">
+                    <p className="text-xs text-muted-2">
+                      Decidida el {r.decidedAt ? formatDate(r.decidedAt) : "—"}
+                      {r.decidedBy ? ` por ${r.decidedBy.name}` : ""}
+                      {r.decisionReason ? ` · Motivo de la decisión: ${r.decisionReason}` : ""}
+                    </p>
+                    {/* r.audit puede ser null en solicitudes decididas antes de la
+                        Etapa 2 (PRs #29/#30), cuando approveRefund/rejectRefund
+                        todavía no exigían auditoría. */}
+                    {r.audit?.completedAt && (
+                      <div className="border border-border p-3 text-xs">
+                        <p className="text-muted-2">
+                          Auditoría completada el {formatDate(r.audit.completedAt)}
+                          {r.audit.completedBy ? ` por ${r.audit.completedBy.name}` : ""}
+                        </p>
+                        {r.audit.notes && (
+                          <p className="mt-1 text-foreground">Notas: {r.audit.notes}</p>
+                        )}
+                      </div>
+                    )}
+                  </div>
                 )}
 
                 {r.status === "PENDING" && !auditCompleted && (
