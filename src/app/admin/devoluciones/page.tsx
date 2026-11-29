@@ -1,5 +1,6 @@
 import { requireAdmin } from "@/lib/auth";
 import { listRefundRequests } from "@/lib/services/admin";
+import { isAuditComplete, type RefundAuditChecklist } from "@/lib/services/purchase";
 import { DashboardHeader } from "@/components/DashboardHeader";
 import { Card } from "@/components/ui/Card";
 import { Badge } from "@/components/ui/Badge";
@@ -12,7 +13,12 @@ import {
   REFUND_REQUEST_STATUS_LABELS,
 } from "@/lib/enums";
 import { ADMIN_NAV_LINKS } from "../nav";
-import { approveRefundAction, rejectRefundAction } from "./actions";
+import {
+  approveRefundAction,
+  rejectRefundAction,
+  updateAuditChecklistAction,
+  completeAuditAction,
+} from "./actions";
 
 export const dynamic = "force-dynamic";
 
@@ -21,6 +27,15 @@ const STATUS_TONE = {
   APPROVED: "success",
   REJECTED: "neutral",
 } as const;
+
+const CHECKLIST_ITEMS: { key: keyof RefundAuditChecklist; label: string }[] = [
+  { key: "reviewedClaimInfo", label: "Revisé la categoría, el motivo y la evidencia de la reclamación" },
+  { key: "reviewedOriginalRequest", label: "Revisé la solicitud original del comprador" },
+  { key: "reviewedConversation", label: "Revisé la conversación entre agente y comprador" },
+  { key: "reviewedOperationHistory", label: "Revisé el historial de estados del lead" },
+  { key: "reviewedContactReveal", label: "Revisé si hubo revelación de contacto" },
+  { key: "reviewedPaymentAndCredits", label: "Revisé el pago y los créditos involucrados" },
+];
 
 export default async function AdminRefundsPage() {
   const user = await requireAdmin();
@@ -44,7 +59,10 @@ export default async function AdminRefundsPage() {
           </Card>
         ) : (
           <div className="mt-6 space-y-3">
-            {refunds.map((r) => (
+            {refunds.map((r) => {
+              const auditCompleted = Boolean(r.audit?.completedAt);
+              const checklistSatisfied = r.audit ? isAuditComplete(r.audit) : false;
+              return (
               <Card key={r.id} className="p-5">
                 <div className="flex flex-wrap items-start justify-between gap-3">
                   <div>
@@ -82,45 +100,102 @@ export default async function AdminRefundsPage() {
                   </p>
                 )}
 
-                {r.status === "PENDING" && (
-                  <div className="mt-4 flex flex-wrap gap-3">
+                {r.status === "PENDING" && !auditCompleted && (
+                  <div className="mt-4 border border-border p-4">
+                    <p className="text-sm font-semibold">
+                      Auditoría obligatoria antes de decidir
+                    </p>
+                    <p className="mt-1 text-xs text-muted">
+                      Marcá cada punto tras revisarlo. Recién con los 6
+                      marcados se habilita completar la auditoría y decidir.
+                    </p>
                     <form
-                      action={approveRefundAction.bind(null, r.id)}
-                      className="flex min-w-[240px] flex-1 gap-2"
+                      action={updateAuditChecklistAction.bind(null, r.id)}
+                      className="mt-3 space-y-2"
                     >
+                      {CHECKLIST_ITEMS.map(({ key, label }) => (
+                        <label key={key} className="flex items-center gap-2 text-sm">
+                          <input
+                            type="checkbox"
+                            name={key}
+                            defaultChecked={r.audit?.[key] ?? false}
+                            className="h-4 w-4 rounded border-border accent-[var(--accent)]"
+                          />
+                          {label}
+                        </label>
+                      ))}
                       <textarea
-                        name="decisionReason"
-                        required
-                        maxLength={1000}
-                        rows={1}
-                        placeholder="Motivo de la decisión"
-                        className={`${inputBase} flex-1`}
-                      />
-                      <button type="submit" className={buttonClasses("primary", "sm")}>
-                        Aprobar (+{r.leadPurchase.creditsUsed} crédito
-                        {r.leadPurchase.creditsUsed > 1 ? "s" : ""})
-                      </button>
-                    </form>
-                    <form
-                      action={rejectRefundAction.bind(null, r.id)}
-                      className="flex min-w-[240px] flex-1 gap-2"
-                    >
-                      <textarea
-                        name="decisionReason"
-                        required
-                        maxLength={1000}
-                        rows={1}
-                        placeholder="Motivo de la decisión"
-                        className={`${inputBase} flex-1`}
+                        name="notes"
+                        defaultValue={r.audit?.notes ?? ""}
+                        maxLength={2000}
+                        rows={2}
+                        placeholder="Notas de la auditoría (opcional)"
+                        className={`${inputBase} w-full`}
                       />
                       <button type="submit" className={buttonClasses("secondary", "sm")}>
-                        Rechazar
+                        Guardar checklist
                       </button>
                     </form>
+                    {checklistSatisfied && (
+                      <form
+                        action={completeAuditAction.bind(null, r.id)}
+                        className="mt-2"
+                      >
+                        <button type="submit" className={buttonClasses("primary", "sm")}>
+                          Completar auditoría
+                        </button>
+                      </form>
+                    )}
+                  </div>
+                )}
+
+                {r.status === "PENDING" && auditCompleted && (
+                  <div className="mt-4 space-y-3">
+                    <p className="text-xs text-muted-2">
+                      Auditoría completada el{" "}
+                      {r.audit?.completedAt ? formatDate(r.audit.completedAt) : "—"}
+                      {r.audit?.completedBy ? ` por ${r.audit.completedBy.name}` : ""}
+                    </p>
+                    <div className="flex flex-wrap gap-3">
+                      <form
+                        action={approveRefundAction.bind(null, r.id)}
+                        className="flex min-w-[240px] flex-1 gap-2"
+                      >
+                        <textarea
+                          name="decisionReason"
+                          required
+                          maxLength={1000}
+                          rows={1}
+                          placeholder="Motivo de la decisión"
+                          className={`${inputBase} flex-1`}
+                        />
+                        <button type="submit" className={buttonClasses("primary", "sm")}>
+                          Aprobar (+{r.leadPurchase.creditsUsed} crédito
+                          {r.leadPurchase.creditsUsed > 1 ? "s" : ""})
+                        </button>
+                      </form>
+                      <form
+                        action={rejectRefundAction.bind(null, r.id)}
+                        className="flex min-w-[240px] flex-1 gap-2"
+                      >
+                        <textarea
+                          name="decisionReason"
+                          required
+                          maxLength={1000}
+                          rows={1}
+                          placeholder="Motivo de la decisión"
+                          className={`${inputBase} flex-1`}
+                        />
+                        <button type="submit" className={buttonClasses("secondary", "sm")}>
+                          Rechazar
+                        </button>
+                      </form>
+                    </div>
                   </div>
                 )}
               </Card>
-            ))}
+              );
+            })}
           </div>
         )}
       </main>

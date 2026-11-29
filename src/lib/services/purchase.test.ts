@@ -28,6 +28,10 @@ import {
   approveRefund,
   rejectRefund,
   isEligibleForRefundCategory,
+  isAuditComplete,
+  updateRefundAuditChecklist,
+  completeRefundAudit,
+  type RefundAuditChecklist,
 } from "./purchase";
 import { getPurchasedLeadDetail } from "./leads";
 import { getUnlockCost } from "./credits";
@@ -146,6 +150,18 @@ before(async () => {
 });
 
 after(async () => {
+  // RefundAudit tiene onDelete: Restrict a propósito (ver schema.prisma),
+  // así que la cascada de más abajo no la alcanza — hay que borrarla
+  // explícitamente primero, o el deleteMany de PropertyRequest falla.
+  await prisma.refundAudit.deleteMany({
+    where: {
+      refundRequest: {
+        leadPurchase: {
+          requestId: { in: [compraRequest.request.id, alquilerRequest.request.id, ...createdRequestIds] },
+        },
+      },
+    },
+  });
   // Cascada: borrar los Users borra Profiles/Sessions/Property/etc; borrar
   // las PropertyRequest borra features/purchases/payments/exchanges/historial.
   await prisma.propertyRequest.deleteMany({
@@ -612,6 +628,23 @@ async function markContactedLongAgo(leadPurchaseId: string) {
     where: { id: leadPurchaseId },
     data: { status: "CONTACTED", contactedAt: new Date(Date.now() - 100 * 60 * 60 * 1000) },
   });
+}
+
+// Deja un RefundAudit completo y listo — approveRefund/rejectRefund ahora
+// lo exigen (Etapa 2). La fila no existe hasta que algo la crea (la página
+// admin lo hace vía listRefundRequests; acá la creamos directo).
+const FULL_CHECKLIST: RefundAuditChecklist = {
+  reviewedClaimInfo: true,
+  reviewedOriginalRequest: true,
+  reviewedConversation: true,
+  reviewedOperationHistory: true,
+  reviewedContactReveal: true,
+  reviewedPaymentAndCredits: true,
+};
+async function completeAuditFor(refundRequestId: string, adminUserId: string) {
+  await prisma.refundAudit.create({ data: { refundRequestId } });
+  await updateRefundAuditChecklist({ refundRequestId, patch: FULL_CHECKLIST });
+  await completeRefundAudit({ refundRequestId, adminUserId });
 }
 
 // ---------- Camino A: revealOwnContact ----------
@@ -1153,6 +1186,7 @@ test("approveRefund: historial y auditoría quedan escritos de forma atómica co
     category: "NO_RESPONSE",
     reason: "No respondió",
   });
+  await completeAuditFor(request.id, admin.id);
 
   await approveRefund({
     adminUserId: admin.id,
@@ -1196,6 +1230,7 @@ test("approveRefund cambia el estado a REFUNDED y acredita el crédito", async (
   });
   const balanceBefore = (await prisma.agentProfile.findUniqueOrThrow({ where: { id: agent.profile.id } }))
     .creditsBalance;
+  await completeAuditFor(request.id, admin.id);
 
   await approveRefund({ adminUserId: admin.id, refundRequestId: request.id, decisionReason: "Verificado" });
 
@@ -1229,6 +1264,7 @@ test("rejectRefund restaura leadPurchaseStatusBefore (no CLOSED) y permite una n
     category: "NO_RESPONSE",
     reason: "No respondió",
   });
+  await completeAuditFor(request1.id, admin.id);
   await rejectRefund({ adminUserId: admin.id, refundRequestId: request1.id, decisionReason: "Insuficiente" });
 
   const lp = await prisma.leadPurchase.findUniqueOrThrow({ where: { id: purchase.id } });
@@ -1268,6 +1304,7 @@ test("approveRefund/rejectRefund: no se puede procesar la misma solicitud dos ve
     category: "NO_RESPONSE",
     reason: "No respondió",
   });
+  await completeAuditFor(request.id, admin.id);
   await approveRefund({
     adminUserId: admin.id,
     refundRequestId: request.id,
@@ -1402,6 +1439,7 @@ test("concurrencia: approveRefund y rejectRefund simultáneos sobre la misma sol
     category: "NO_RESPONSE",
     reason: "No respondió",
   });
+  await completeAuditFor(request.id, admin.id);
   const startedAt = Date.now();
   const results = await Promise.allSettled([
     approveRefund({ adminUserId: admin.id, refundRequestId: request.id, decisionReason: "Aprobando" }),
@@ -1423,6 +1461,159 @@ test("concurrencia: approveRefund y rejectRefund simultáneos sobre la misma sol
   assert.ok(updated.status === "APPROVED" || updated.status === "REJECTED");
   const lp = await prisma.leadPurchase.findUniqueOrThrow({ where: { id: purchase.id } });
   assert.equal(lp.status, updated.status === "APPROVED" ? "REFUNDED" : "CONTACTED");
+});
+
+// ---------- Auditoría de devolución (RefundAudit, Etapa 2) ----------
+
+test("isAuditComplete exige los 6 ítems del checklist, ninguno es opcional", () => {
+  assert.equal(isAuditComplete(FULL_CHECKLIST), true);
+  for (const key of Object.keys(FULL_CHECKLIST) as (keyof RefundAuditChecklist)[]) {
+    assert.equal(
+      isAuditComplete({ ...FULL_CHECKLIST, [key]: false }),
+      false,
+      `debe dar false si falta ${key}`,
+    );
+  }
+});
+
+test("approveRefund/rejectRefund rechazan decidir sin una auditoría completa", async () => {
+  const { agent, purchase } = await setupPurchasedLead();
+  await markContactedLongAgo(purchase.id);
+  const admin = await prisma.user.create({
+    data: {
+      email: `test-admin-${RUN_ID}-${createdUserIds.length}@test.local`,
+      passwordHash: await hashPassword("test12345"),
+      name: "Admin de prueba",
+      role: "ADMIN",
+    },
+  });
+  createdUserIds.push(admin.id);
+  const request = await requestRefund({
+    agentProfileId: agent.profile.id,
+    agentUserId: agent.user.id,
+    leadPurchaseId: purchase.id,
+    category: "NO_RESPONSE",
+    reason: "No respondió",
+  });
+
+  // Sin ninguna fila de RefundAudit todavía.
+  await assert.rejects(
+    approveRefund({ adminUserId: admin.id, refundRequestId: request.id, decisionReason: "Aprobando" }),
+    PurchaseError,
+  );
+  await assert.rejects(
+    rejectRefund({ adminUserId: admin.id, refundRequestId: request.id, decisionReason: "Rechazando" }),
+    PurchaseError,
+  );
+
+  // Con la fila creada pero el checklist incompleto.
+  await prisma.refundAudit.create({ data: { refundRequestId: request.id } });
+  await updateRefundAuditChecklist({
+    refundRequestId: request.id,
+    patch: { reviewedClaimInfo: true, reviewedOriginalRequest: true },
+  });
+  await assert.rejects(
+    approveRefund({ adminUserId: admin.id, refundRequestId: request.id, decisionReason: "Aprobando" }),
+    PurchaseError,
+  );
+
+  // El estado no debe haberse movido por ninguno de los intentos fallidos.
+  const stillPending = await prisma.refundRequest.findUniqueOrThrow({ where: { id: request.id } });
+  assert.equal(stillPending.status, "PENDING");
+});
+
+test("updateRefundAuditChecklist es inmutable una vez completada la auditoría", async () => {
+  const { agent, purchase } = await setupPurchasedLead();
+  const admin = await prisma.user.create({
+    data: {
+      email: `test-admin-${RUN_ID}-${createdUserIds.length}@test.local`,
+      passwordHash: await hashPassword("test12345"),
+      name: "Admin de prueba",
+      role: "ADMIN",
+    },
+  });
+  createdUserIds.push(admin.id);
+  const request = await requestRefund({
+    agentProfileId: agent.profile.id,
+    agentUserId: agent.user.id,
+    leadPurchaseId: purchase.id,
+    category: "LEAD_QUALITY",
+    reason: "Lead duplicado",
+  });
+  await completeAuditFor(request.id, admin.id);
+
+  await assert.rejects(
+    updateRefundAuditChecklist({
+      refundRequestId: request.id,
+      patch: { reviewedClaimInfo: false },
+    }),
+    PurchaseError,
+  );
+  await assert.rejects(
+    completeRefundAudit({ refundRequestId: request.id, adminUserId: admin.id }),
+    PurchaseError,
+  );
+  const audit = await prisma.refundAudit.findUniqueOrThrow({ where: { refundRequestId: request.id } });
+  assert.equal(audit.reviewedClaimInfo, true, "no debe haberse podido desmarcar tras completar");
+});
+
+test("completeRefundAudit rechaza completar si el checklist no está 100% marcado", async () => {
+  const { agent, purchase } = await setupPurchasedLead();
+  const admin = await prisma.user.create({
+    data: {
+      email: `test-admin-${RUN_ID}-${createdUserIds.length}@test.local`,
+      passwordHash: await hashPassword("test12345"),
+      name: "Admin de prueba",
+      role: "ADMIN",
+    },
+  });
+  createdUserIds.push(admin.id);
+  const request = await requestRefund({
+    agentProfileId: agent.profile.id,
+    agentUserId: agent.user.id,
+    leadPurchaseId: purchase.id,
+    category: "PLATFORM_ERROR",
+    reason: "Error de la plataforma",
+  });
+  await prisma.refundAudit.create({ data: { refundRequestId: request.id } });
+  await updateRefundAuditChecklist({
+    refundRequestId: request.id,
+    patch: { ...FULL_CHECKLIST, reviewedContactReveal: false },
+  });
+
+  await assert.rejects(
+    completeRefundAudit({ refundRequestId: request.id, adminUserId: admin.id }),
+    PurchaseError,
+  );
+  const audit = await prisma.refundAudit.findUniqueOrThrow({ where: { refundRequestId: request.id } });
+  assert.equal(audit.completedAt, null);
+});
+
+test("concurrencia: dos completeRefundAudit simultáneos sobre la misma auditoría — solo uno surte efecto", async () => {
+  const { agent, purchase } = await setupPurchasedLead();
+  const admin = await prisma.user.create({
+    data: {
+      email: `test-admin-${RUN_ID}-${createdUserIds.length}@test.local`,
+      passwordHash: await hashPassword("test12345"),
+      name: "Admin de prueba",
+      role: "ADMIN",
+    },
+  });
+  createdUserIds.push(admin.id);
+  const request = await requestRefund({
+    agentProfileId: agent.profile.id,
+    agentUserId: agent.user.id,
+    leadPurchaseId: purchase.id,
+    category: "LEAD_QUALITY",
+    reason: "Lead duplicado",
+  });
+  await prisma.refundAudit.create({ data: { refundRequestId: request.id } });
+  await updateRefundAuditChecklist({ refundRequestId: request.id, patch: FULL_CHECKLIST });
+
+  const call = () => completeRefundAudit({ refundRequestId: request.id, adminUserId: admin.id });
+  const results = await Promise.allSettled([call(), call()]);
+  assert.equal(results.filter((r) => r.status === "fulfilled").length, 1);
+  assert.equal(results.filter((r) => r.status === "rejected").length, 1);
 });
 
 // ---------- Interacciones con las 5 funciones legacy ----------
@@ -1461,6 +1652,7 @@ test("markAgentContacted falla sobre un lead ya REFUNDED (guarda nueva, antes no
     category: "NO_RESPONSE",
     reason: "No respondió",
   });
+  await completeAuditFor(request.id, admin.id);
   await approveRefund({
     adminUserId: admin.id,
     refundRequestId: request.id,
