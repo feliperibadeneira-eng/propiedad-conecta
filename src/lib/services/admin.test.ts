@@ -302,7 +302,12 @@ const FULL_CHECKLIST: RefundAuditChecklist = {
   reviewedPaymentAndCredits: true,
 };
 async function completeAuditFor(refundRequestId: string, adminUserId: string) {
-  await prisma.refundAudit.create({ data: { refundRequestId } });
+  // requestRefund ya crea esta fila atómicamente; upsert por si acaso.
+  await prisma.refundAudit.upsert({
+    where: { refundRequestId },
+    create: { refundRequestId },
+    update: {},
+  });
   await updateRefundAuditChecklist({ refundRequestId, patch: FULL_CHECKLIST });
   await completeRefundAudit({ refundRequestId, adminUserId });
 }
@@ -340,6 +345,42 @@ test("listRefundRequests: crea una RefundAudit en blanco para toda solicitud PEN
     where: { refundRequestId: refundRequest.id },
   });
   assert.equal(auditAfterSecondList.reviewedClaimInfo, true, "no debe haberse reseteado");
+});
+
+test("listRefundRequests: repara un lead legacy en REFUND_REQUESTED sin ningún RefundRequest", async () => {
+  const { request } = await makeBuyerWithRequest("COMPRAR");
+  const { user: agentUser, profile: agentProfile } = await makeAgent(50);
+  const purchase = await purchaseWithCredits({
+    agentUserId: agentUser.id,
+    agentProfileId: agentProfile.id,
+    requestId: request.id,
+  });
+  // Simula un lead del flujo viejo (anterior a esta migración): queda en
+  // REFUND_REQUESTED sin pasar por requestRefund(), así que nunca se creó
+  // ningún RefundRequest para él.
+  await prisma.leadPurchase.update({
+    where: { id: purchase.id },
+    data: { status: "REFUND_REQUESTED", refundRequestedAt: new Date() },
+  });
+
+  const results = await listRefundRequests();
+  const backfilled = results.find((r) => r.leadPurchaseId === purchase.id);
+  assert.ok(backfilled, "el lead huérfano debe aparecer en la lista tras repararse");
+  assert.equal(backfilled!.category, "PLATFORM_ERROR");
+  assert.equal(backfilled!.status, "PENDING");
+  assert.equal(backfilled!.requestedByUserId, agentUser.id);
+
+  const audit = await prisma.refundAudit.findUnique({
+    where: { refundRequestId: backfilled!.id },
+  });
+  assert.ok(audit, "también debe crearse su RefundAudit, para que admin pueda auditarla");
+
+  // Idempotente: una segunda lectura no debe duplicar el backfill.
+  await listRefundRequests();
+  const allForThisLead = await prisma.refundRequest.findMany({
+    where: { leadPurchaseId: purchase.id },
+  });
+  assert.equal(allForThisLead.length, 1, "no debe crear un segundo RefundRequest para el mismo lead");
 });
 
 test("listRefundRequests: una solicitud pendiente aparece con su categoría, motivo y evidencia", async () => {

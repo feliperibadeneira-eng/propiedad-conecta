@@ -18,7 +18,7 @@ import {
   LEAD_PURCHASE_STATUS_LABELS,
 } from "@/lib/enums";
 import { agentToBuyerMessage } from "@/lib/whatsapp";
-import { OCCUPYING_STATUSES } from "@/lib/services/constants";
+import { OCCUPYING_STATUSES, MODIFIABLE_BY_LEGACY_ACTIONS } from "@/lib/services/constants";
 import { AGENT_NAV_LINKS } from "../../nav";
 import { markContactedAction, markAppointmentAction } from "./actions";
 import { ReleaseLeadDialog } from "./ReleaseLeadDialog";
@@ -121,6 +121,12 @@ export default async function PurchasedLeadsPage({
           <div className="mt-6 space-y-3">
             {filtered.map((p) => {
               const active = OCCUPYING_STATUSES.includes(p.status);
+              // releaseLead ya no acepta REFUND_REQUESTED (mientras hay una
+              // devolución pendiente, solo approveRefund/rejectRefund
+              // pueden cambiar el status) — MODIFIABLE_BY_LEGACY_ACTIONS,
+              // no OCCUPYING_STATUSES, para que el botón no aparezca
+              // habilitado y después tire un error sin capturar.
+              const canRelease = MODIFIABLE_BY_LEGACY_ACTIONS.includes(p.status);
               // El botón aparece si CUALQUIERA de las 3 categorías es
               // elegible (antes solo chequeaba NO_RESPONSE, de cuando el
               // motivo era fijo) — el diálogo ya deja elegir las 3.
@@ -201,7 +207,7 @@ export default async function PurchasedLeadsPage({
                         </span>
                       )}
                     </Link>
-                    {active && <ReleaseLeadDialog leadPurchaseId={p.id} />}
+                    {canRelease && <ReleaseLeadDialog leadPurchaseId={p.id} />}
                     {canRequestRefund && <RequestRefundDialog leadPurchaseId={p.id} />}
                   </div>
                 </Card>

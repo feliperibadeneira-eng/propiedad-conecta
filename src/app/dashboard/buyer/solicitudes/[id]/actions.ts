@@ -6,7 +6,7 @@ import {
   updateMaxAgents,
   setBuyerRequestStatus,
 } from "@/lib/services/requests";
-import { markBuyerOutcome } from "@/lib/services/purchase";
+import { markBuyerOutcome, PurchaseError } from "@/lib/services/purchase";
 import { buyerOutcomeSchema } from "@/lib/validators/profile";
 import {
   sendTextMessageAsBuyer,
@@ -50,11 +50,19 @@ export async function markOutcomeAction(requestId: string, formData: FormData) {
     outcome: formData.get("outcome"),
   });
   if (!parsed.success) return;
-  await markBuyerOutcome(
-    user.buyerProfileId!,
-    parsed.data.leadPurchaseId,
-    parsed.data.outcome,
-  );
+  try {
+    await markBuyerOutcome(
+      user.buyerProfileId!,
+      parsed.data.leadPurchaseId,
+      parsed.data.outcome,
+    );
+  } catch (e) {
+    // El formulario ya se gatea por MODIFIABLE_BY_LEGACY_ACTIONS (excluye
+    // REFUND_REQUESTED, ver AgentConnectionsList.tsx), así que esto solo
+    // puede pasar por una carrera genuina — revalidar basta para que la UI
+    // se ponga al día, sin tirar un error sin capturar.
+    if (!(e instanceof PurchaseError)) throw e;
+  }
   revalidatePath(`/dashboard/buyer/solicitudes/${requestId}`);
 }
 

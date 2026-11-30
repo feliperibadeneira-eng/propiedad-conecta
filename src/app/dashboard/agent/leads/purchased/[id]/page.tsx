@@ -16,7 +16,7 @@ import { WhatsAppButton } from "@/components/WhatsAppButton";
 import { formatDate, formatUSD } from "@/lib/format";
 import { PROPERTY_TYPE_LABELS, LEAD_PURCHASE_STATUS_LABELS } from "@/lib/enums";
 import { agentToBuyerMessage } from "@/lib/whatsapp";
-import { OCCUPYING_STATUSES } from "@/lib/services/constants";
+import { OCCUPYING_STATUSES, MODIFIABLE_BY_LEGACY_ACTIONS } from "@/lib/services/constants";
 import { AGENT_NAV_LINKS } from "../../../nav";
 import { markContactedAction, markAppointmentAction, sharePropertyAction } from "../actions";
 import { ReleaseLeadDialog } from "../ReleaseLeadDialog";
@@ -60,6 +60,10 @@ export default async function PurchasedLeadDetailPage({
   }
 
   const active = OCCUPYING_STATUSES.includes(purchase.status);
+  // Ver comentario equivalente en ../page.tsx: releaseLead ya no acepta
+  // REFUND_REQUESTED, así que el botón se gatea con
+  // MODIFIABLE_BY_LEGACY_ACTIONS, no con OCCUPYING_STATUSES.
+  const canRelease = MODIFIABLE_BY_LEGACY_ACTIONS.includes(purchase.status);
   // El botón aparece si CUALQUIERA de las 3 categorías es elegible (antes
   // solo chequeaba NO_RESPONSE, de cuando el motivo era fijo) — el diálogo
   // ya deja elegir las 3.
@@ -149,7 +153,7 @@ export default async function PurchasedLeadDetailPage({
               </button>
             </form>
           )}
-          {active && <ReleaseLeadDialog leadPurchaseId={purchase.id} />}
+          {canRelease && <ReleaseLeadDialog leadPurchaseId={purchase.id} />}
         </div>
 
         <Card className="mt-6 p-6">
