@@ -332,6 +332,43 @@ test("sendTextMessageAsAgent rechaza un body de más de 2000 caracteres", async 
   );
 });
 
+test("sendTextMessageAsAgent/Buyer bloquean un email o un link, pero dejan pasar un teléfono", async () => {
+  const { agentUser, agentProfile, buyerUser, buyerProfile, purchase } = await makeLeadPurchase();
+
+  await assert.rejects(
+    () => sendTextMessageAsAgent({
+      agentUserId: agentUser.id,
+      agentProfileId: agentProfile.id,
+      leadPurchaseId: purchase.id,
+      body: "Escribime a juan.perez@gmail.com",
+    }),
+    ConversationError,
+  );
+  await assert.rejects(
+    () => sendTextMessageAsBuyer({
+      buyerUserId: buyerUser.id,
+      buyerProfileId: buyerProfile.id,
+      leadPurchaseId: purchase.id,
+      body: "Mejor hablemos por wa.me/593987654321",
+    }),
+    ConversationError,
+  );
+  const blockedCount = await prisma.conversationMessage.count({
+    where: { senderUserId: { in: [agentUser.id, buyerUser.id] } },
+  });
+  assert.equal(blockedCount, 0, "ningún mensaje bloqueado debe haberse creado");
+
+  // WARN/REVIEW (teléfonos) se dejan pasar a propósito — ver el comentario
+  // de assertNoBlockedContactInfo en conversation.ts.
+  const message = await sendTextMessageAsAgent({
+    agentUserId: agentUser.id,
+    agentProfileId: agentProfile.id,
+    leadPurchaseId: purchase.id,
+    body: "Te contacto al 0998887766 si preferís",
+  });
+  assert.equal(message.body, "Te contacto al 0998887766 si preferís");
+});
+
 test("sendTextMessageAsAgent lanza error si el agente no es dueño del LeadPurchase (ajeno) y no crea ningún mensaje", async () => {
   const { purchase } = await makeLeadPurchase();
   const { user: otherAgentUser, profile: otherAgent } = await makeAgent(0);
@@ -397,6 +434,26 @@ test("sendPropertyShareMessage sin body guarda body null", async () => {
   });
 
   assert.equal(message.body, null);
+});
+
+test("sendPropertyShareMessage bloquea un comentario con contacto bloqueado, sin compartir la propiedad", async () => {
+  const { agentUser, agentProfile, purchase } = await makeLeadPurchase();
+  const property = await makeProperty(agentProfile.id);
+
+  await assert.rejects(
+    () => sendPropertyShareMessage({
+      agentUserId: agentUser.id,
+      agentProfileId: agentProfile.id,
+      leadPurchaseId: purchase.id,
+      propertyId: property.id,
+      body: "Escribime directo a juan.perez@gmail.com",
+    }),
+    ConversationError,
+  );
+  const shareCount = await prisma.propertyShare.count({
+    where: { leadPurchaseId: purchase.id, propertyId: property.id },
+  });
+  assert.equal(shareCount, 0, "no debe crearse el PropertyShare si el comentario queda bloqueado");
 });
 
 test("sendPropertyShareMessage reutiliza el PropertyShare existente (idempotencia heredada de shareProperty)", async () => {

@@ -4,8 +4,30 @@ import {
   sendTextMessageSchema,
   sendPropertyShareMessageSchema,
 } from "@/lib/validators/conversation";
+import { detectPossibleContactInfo, type ContactDetectionType } from "@/lib/contactDetection";
 
 export class ConversationError extends Error {}
+
+// Solo BLOCK: WARN/REVIEW (teléfonos, secuencias sospechosas) se dejan
+// pasar a propósito — colisionan demasiado con precios/fechas/códigos del
+// dominio inmobiliario (ver contactDetection.ts) y hoy no existe ninguna
+// cola de revisión donde mandar un caso ambiguo. Esto solo cierra el caso
+// inequívoco: email/links para saltarse el desbloqueo pago del contacto.
+const BLOCKED_CONTACT_TYPE_LABELS: Partial<Record<ContactDetectionType, string>> = {
+  EMAIL: "un email",
+  WHATSAPP_LINK: "un link de WhatsApp",
+  SOCIAL_LINK: "un link de red social",
+  GENERIC_URL: "un link",
+};
+
+function assertNoBlockedContactInfo(body: string): void {
+  const match = detectPossibleContactInfo(body).find((m) => m.suggestedAction === "BLOCK");
+  if (!match) return;
+  const label = BLOCKED_CONTACT_TYPE_LABELS[match.type] ?? "un dato de contacto";
+  throw new ConversationError(
+    `No podés compartir ${label} por el chat — el contacto permanece protegido hasta que se desbloquee el lead.`,
+  );
+}
 
 const SENDER_SELECT = { id: true, name: true, role: true } as const;
 
@@ -376,6 +398,7 @@ function parseTextBody(raw: string): string {
   if (!parsed.success) {
     throw new ConversationError(parsed.error.issues[0]?.message ?? "Mensaje inválido.");
   }
+  assertNoBlockedContactInfo(parsed.data.body);
   return parsed.data.body;
 }
 
@@ -412,6 +435,7 @@ export async function sendPropertyShareMessage(params: {
   if (!parsed.success) {
     throw new ConversationError(parsed.error.issues[0]?.message ?? "Datos inválidos.");
   }
+  if (parsed.data.body) assertNoBlockedContactInfo(parsed.data.body);
 
   // Propagado sin envolver: PropertyShareError ya describe exactamente lo
   // que falló (propiedad ajena, inexistente o no DISPONIBLE) — envolverlo
