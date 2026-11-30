@@ -1121,6 +1121,24 @@ export async function requestRefund(params: {
       throw new PurchaseError("Ya hay una solicitud de devolución pendiente para este lead.");
     }
 
+    // Un admin ya evaluó y rechazó esta misma categoría para este lead: no
+    // deja re-presentarla. Sin este chequeo, rejectRefund revierte el
+    // status a leadPurchaseStatusBefore (no a CLOSED) para que el agente
+    // pueda seguir operando el lead, pero eso también deja intactas las
+    // mismas condiciones de elegibilidad que ya cumplía antes del rechazo
+    // (ej. NO_RESPONSE: mismo contactedAt, mismo elapsedHours) — sin este
+    // guardrail, permitiría re-presentar la misma categoría ya rechazada
+    // de inmediato, sin ningún período de espera.
+    const existingRejectedSameCategory = await tx.refundRequest.findFirst({
+      where: { leadPurchaseId: params.leadPurchaseId, category: params.category, status: "REJECTED" },
+      select: { id: true },
+    });
+    if (existingRejectedSameCategory) {
+      throw new PurchaseError(
+        "Ya se rechazó una solicitud de esta categoría para este lead. Si corresponde, elegí otra categoría.",
+      );
+    }
+
     if (!isEligibleForRefundCategory(params.category, lp, refundEligibleHours)) {
       throw new PurchaseError(
         params.category === "NO_RESPONSE"
@@ -1155,6 +1173,13 @@ export async function requestRefund(params: {
       }
       throw e;
     }
+
+    // La RefundAudit nace atómicamente con su RefundRequest, no vía
+    // backfill perezoso en listRefundRequests (ver comentario en admin.ts)
+    // — así ningún caller que no sea la página admin (un script, una API
+    // futura, un test) puede encontrarse con approveRefund/rejectRefund
+    // bloqueados por una fila que nadie creó todavía.
+    await tx.refundAudit.create({ data: { refundRequestId: row.id } });
 
     // recordStatusChange ahora acepta `tx` (Etapa 2.1): queda DENTRO de
     // esta misma transacción, reutilizando su conexión — ya no compite por

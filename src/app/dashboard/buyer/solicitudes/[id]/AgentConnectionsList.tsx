@@ -13,7 +13,7 @@ import { propertyPhotoUrl } from "@/lib/propertyPhotos";
 import { PROPERTY_STATUS_LABELS, LEAD_PURCHASE_STATUS_LABELS, BUYER_OUTCOME_OPTIONS } from "@/lib/enums";
 import { buildWhatsAppLink } from "@/lib/whatsapp";
 import { BRAND_NAME } from "@/lib/brand";
-import { OCCUPYING_STATUSES } from "@/lib/services/constants";
+import { MODIFIABLE_BY_LEGACY_ACTIONS } from "@/lib/services/constants";
 import type { LeadPurchaseStatus, PropertyStatus } from "@/generated/prisma/enums";
 import type { listConversationMessagesAction } from "./actions";
 
@@ -189,7 +189,12 @@ export function AgentConnectionsList({
                   initialMessages={c.initialMessages}
                 />
 
-                {OCCUPYING_STATUSES.includes(c.status) && (
+                {/* markBuyerOutcome ya no acepta REFUND_REQUESTED (mientras hay
+                    una devolución pendiente, solo approveRefund/rejectRefund
+                    pueden cambiar el status) — MODIFIABLE_BY_LEGACY_ACTIONS,
+                    no OCCUPYING_STATUSES, para que el formulario no aparezca
+                    habilitado y después tire un error sin capturar. */}
+                {MODIFIABLE_BY_LEGACY_ACTIONS.includes(c.status) && (
                   <form
                     action={markOutcomeAction.bind(null, requestId)}
                     className="mt-4 flex flex-wrap items-center gap-2 border-t border-border pt-4"

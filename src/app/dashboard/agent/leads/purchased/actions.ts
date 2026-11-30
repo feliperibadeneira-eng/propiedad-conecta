@@ -23,7 +23,15 @@ import { pollLeadPurchaseIdSchema, pollCursorSchema } from "@/lib/validators/con
 
 export async function markContactedAction(leadPurchaseId: string) {
   const user = await requireAgent();
-  await markAgentContacted(user.agentProfileId!, leadPurchaseId);
+  try {
+    await markAgentContacted(user.agentProfileId!, leadPurchaseId);
+  } catch (e) {
+    // El botón ya se gatea por status === "PURCHASED", así que esto solo
+    // puede pasar por una carrera genuina (ej. se pidió una devolución en
+    // otra pestaña justo antes de este click) — revalidar basta para que
+    // la UI se ponga al día, sin tirar un error sin capturar.
+    if (!(e instanceof PurchaseError)) throw e;
+  }
   revalidatePath("/dashboard/agent/leads/purchased");
 }
 
@@ -36,7 +44,15 @@ export async function markAppointmentAction(leadPurchaseId: string) {
 export async function releaseLeadAction(leadPurchaseId: string, formData: FormData) {
   const user = await requireAgent();
   const reason = String(formData.get("reason") || "Otro");
-  await releaseLead(user.agentProfileId!, leadPurchaseId, reason);
+  try {
+    await releaseLead(user.agentProfileId!, leadPurchaseId, reason);
+  } catch (e) {
+    // El botón ya se gatea por MODIFIABLE_BY_LEGACY_ACTIONS (excluye
+    // REFUND_REQUESTED, ver page.tsx), así que esto solo puede pasar por
+    // una carrera genuina — revalidar basta para que la UI se ponga al
+    // día, sin tirar un error sin capturar.
+    if (!(e instanceof PurchaseError)) throw e;
+  }
   revalidatePath("/dashboard/agent/leads/purchased");
 }
 

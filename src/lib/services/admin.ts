@@ -95,10 +95,36 @@ export async function listPayments() {
 // solo puede valer uno de REFUND_REQUESTED/REFUNDED/CLOSED a la vez — y
 // rejectRefund ya no deja CLOSED, así que los rechazos se perdían).
 export async function listRefundRequests() {
-  // Asegura que toda solicitud PENDING tenga su fila de RefundAudit (Etapa
-  // 2) antes de listar, para que la página siempre tenga algo que mostrar
-  // y editar — createMany + skipDuplicates es idempotente, nunca pisa una
-  // fila existente ni su completedAt.
+  // Repara leads legacy: LeadPurchase.status = REFUND_REQUESTED sin ningún
+  // RefundRequest, del flujo viejo (anterior a esta migración) que nunca
+  // creó esa fila. requestRefund() ya no puede generar un huérfano de
+  // estos (crea RefundRequest+RefundAudit atómicamente), así que esto es
+  // puramente un backfill de datos preexistentes, idempotente (solo corre
+  // si no hay ningún RefundRequest para ese lead todavía). category
+  // PLATFORM_ERROR porque es la más permisiva y no presupone de quién fue
+  // la falla; el admin revisa el caso igual antes de decidir.
+  const orphanedLeadPurchases = await prisma.leadPurchase.findMany({
+    where: { status: "REFUND_REQUESTED", refundRequests: { none: {} } },
+    include: { agent: true },
+  });
+  for (const lp of orphanedLeadPurchases) {
+    const backfilled = await prisma.refundRequest.create({
+      data: {
+        leadPurchaseId: lp.id,
+        requestedByUserId: lp.agent.userId,
+        category: "PLATFORM_ERROR",
+        reason:
+          "Registro generado automáticamente: este lead quedó en REFUND_REQUESTED sin solicitud asociada (datos previos a esta funcionalidad).",
+        leadPurchaseStatusBefore: lp.contactedAt ? "CONTACTED" : "PURCHASED",
+      },
+    });
+    await prisma.refundAudit.create({ data: { refundRequestId: backfilled.id } });
+  }
+
+  // Asegura que toda solicitud PENDING tenga su fila de RefundAudit —
+  // red de seguridad para datos legacy (anteriores a que requestRefund la
+  // creara atómicamente, ver comentario ahí). createMany + skipDuplicates
+  // es idempotente, nunca pisa una fila existente ni su completedAt.
   const pending = await prisma.refundRequest.findMany({
     where: { status: "PENDING" },
     select: { id: true },
