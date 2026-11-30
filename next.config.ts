@@ -1,6 +1,13 @@
 import type { NextConfig } from "next";
 
 const nextConfig: NextConfig = {
+  // El navegador no debe adivinar tipos: un archivo subido nunca puede
+  // terminar interpretado como HTML o script.
+  async headers() {
+    return [
+      { source: "/:path*", headers: [{ key: "X-Content-Type-Options", value: "nosniff" }] },
+    ];
+  },
   experimental: {
     // Default de Next es 1MB; insuficiente para una foto de comprobante de
     // pago tomada con el celular. El límite real que ve el agente (5MB) se

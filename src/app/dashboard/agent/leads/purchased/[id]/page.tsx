@@ -14,7 +14,12 @@ import { Badge } from "@/components/ui/Badge";
 import { buttonClasses } from "@/components/ui/Button";
 import { WhatsAppButton } from "@/components/WhatsAppButton";
 import { formatDate, formatUSD } from "@/lib/format";
-import { PROPERTY_TYPE_LABELS, LEAD_PURCHASE_STATUS_LABELS } from "@/lib/enums";
+import {
+  PROPERTY_TYPE_LABELS,
+  LEAD_PURCHASE_STATUS_LABELS,
+  REFUND_CATEGORY_LABELS,
+  REFUND_REQUEST_STATUS_LABELS,
+} from "@/lib/enums";
 import { agentToBuyerMessage } from "@/lib/whatsapp";
 import { OCCUPYING_STATUSES, MODIFIABLE_BY_LEGACY_ACTIONS } from "@/lib/services/constants";
 import { AGENT_NAV_LINKS } from "../../../nav";
@@ -22,6 +27,10 @@ import { markContactedAction, markAppointmentAction, sharePropertyAction } from 
 import { ReleaseLeadDialog } from "../ReleaseLeadDialog";
 import { RequestRefundDialog } from "../RequestRefundDialog";
 import { ChatPanel } from "./ChatPanel";
+import { listEvidenceForAgent } from "@/lib/services/evidence";
+import { isEvidenceStorageAvailable } from "@/lib/storage";
+import { EvidenceList } from "@/components/EvidenceList";
+import { EvidenceUploader } from "@/components/EvidenceUploader";
 
 export const dynamic = "force-dynamic";
 
@@ -41,10 +50,12 @@ export default async function PurchasedLeadDetailPage({
   ]);
   if (!purchase) notFound();
 
-  const [myProperties, sharedProperties] = await Promise.all([
+  const [myProperties, sharedProperties, refundRequests] = await Promise.all([
     listAgentProperties(user.agentProfileId!),
     listSharedPropertiesForAgent(user.agentProfileId!, purchase.id),
+    listEvidenceForAgent(user.agentProfileId!, purchase.id),
   ]);
+  const canUpload = isEvidenceStorageAvailable();
   const availableProperties = myProperties.filter((p) => p.status === "DISPONIBLE");
   const sharedPropertyIds = new Set(sharedProperties.map((s) => s.propertyId));
 
@@ -239,6 +250,36 @@ export default async function PurchasedLeadDetailPage({
             </p>
           )}
         </Card>
+
+        {refundRequests.length > 0 && (
+          <Card className="mt-6 p-6">
+            <h2 className="font-semibold">Evidencias de devolución</h2>
+            {refundRequests.map((r) => {
+              const stored = r.evidenceFiles.filter((f) => f.status !== "DELETED");
+              return (
+                <div key={r.id} className="mt-4 border-t border-border pt-4">
+                  <p className="text-sm">
+                    {REFUND_CATEGORY_LABELS[r.category]} · {formatDate(r.requestedAt)} ·{" "}
+                    {REFUND_REQUEST_STATUS_LABELS[r.status]}
+                  </p>
+                  <EvidenceList files={r.evidenceFiles} />
+                  {r.status === "PENDING" &&
+                    (canUpload ? (
+                      <EvidenceUploader
+                        refundRequestId={r.id}
+                        usedFiles={stored.length}
+                        usedBytes={stored.reduce((sum, f) => sum + f.sizeBytes, 0)}
+                      />
+                    ) : (
+                      <p className="mt-3 text-sm text-muted-2">
+                        La carga de archivos todavía no está disponible.
+                      </p>
+                    ))}
+                </div>
+              );
+            })}
+          </Card>
+        )}
       </main>
     </>
   );

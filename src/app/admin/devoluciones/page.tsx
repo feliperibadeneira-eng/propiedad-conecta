@@ -13,6 +13,8 @@ import {
   REFUND_REQUEST_STATUS_LABELS,
 } from "@/lib/enums";
 import { ADMIN_NAV_LINKS } from "../nav";
+import { EvidenceList } from "@/components/EvidenceList";
+import { EvidenceDeleteForm } from "./EvidenceDeleteForm";
 import {
   approveRefundAction,
   rejectRefundAction,
@@ -91,6 +93,23 @@ export default async function AdminRefundsPage() {
                 {r.evidence && (
                   <p className="mt-1 text-sm text-muted">Evidencia: {r.evidence}</p>
                 )}
+
+                <div className="mt-3">
+                  <p className="text-sm font-semibold">Archivos de evidencia</p>
+                  {/* Solo se puede borrar con el caso resuelto; el servidor lo
+                      vuelve a comprobar (incluidas otras solicitudes del lead). */}
+                  <EvidenceList
+                    files={r.evidenceFiles}
+                    renderActions={(file) =>
+                      r.status !== "PENDING" && file.status !== "DELETED" ? (
+                        <EvidenceDeleteForm
+                          evidenceId={file.id}
+                          retry={file.status === "DELETING"}
+                        />
+                      ) : null
+                    }
+                  />
+                </div>
 
                 {r.status !== "PENDING" && (
                   <div className="mt-2 space-y-2">

@@ -21,6 +21,9 @@ npm-debug.log*
 *.tsbuildinfo
 next-env.d.ts
 
+# archivos de evidencia del almacenamiento local de desarrollo
+/.data/
+
 # prisma generated client
 /src/generated
 .vercel

@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { getCurrentUser } from "@/lib/auth";
 import { prisma } from "@/lib/db";
+import { secureFileResponse } from "@/lib/secureFileResponse";
 
 // El comprobante es información privada (sección 7): solo el agente dueño
 // de la compra o un admin pueden verlo. No hay ninguna URL pública/estática
@@ -21,7 +22,6 @@ export async function GET(
     select: {
       agentId: true,
       receiptImageData: true,
-      receiptImageMimeType: true,
     },
   });
 
@@ -34,10 +34,8 @@ export async function GET(
     return new NextResponse(null, { status: 403 });
   }
 
-  return new NextResponse(new Uint8Array(purchase.receiptImageData), {
-    headers: {
-      "Content-Type": purchase.receiptImageMimeType ?? "application/octet-stream",
-      "Cache-Control": "private, no-store",
-    },
-  });
+  // Los comprobantes antiguos podían ser de cualquier tipo declarado por el
+  // cliente: secureFileResponse decide por el contenido y fuerza la descarga
+  // de todo lo que no sea una imagen reconocida. No se modifican ni borran.
+  return secureFileResponse(new Uint8Array(purchase.receiptImageData), `comprobante-${id}`);
 }

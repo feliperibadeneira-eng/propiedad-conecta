@@ -33,6 +33,7 @@ async function main() {
 
   console.log("Borrando datos previos...");
   await prisma.analyticsEvent.deleteMany();
+  await prisma.evidenceFile.deleteMany();
   await prisma.refundAudit.deleteMany();
   await prisma.refundRequest.deleteMany();
   await prisma.leadStatusHistory.deleteMany();

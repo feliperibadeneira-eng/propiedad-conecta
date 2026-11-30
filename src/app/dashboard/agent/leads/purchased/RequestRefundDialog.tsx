@@ -64,6 +64,10 @@ export function RequestRefundDialog({ leadPurchaseId }: { leadPurchaseId: string
             <textarea name="evidence" maxLength={2000} rows={2} className={inputBase} />
           </label>
 
+          <p className="mt-2 text-xs text-muted-2">
+            Después de enviar la solicitud puedes adjuntar archivos desde el detalle del lead.
+          </p>
+
           {state.error && <p className="mt-3 text-sm text-danger">{state.error}</p>}
           <div className="mt-4 flex gap-2">
             <Button
