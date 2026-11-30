@@ -27,7 +27,7 @@ import { markContactedAction, markAppointmentAction, sharePropertyAction } from 
 import { ReleaseLeadDialog } from "../ReleaseLeadDialog";
 import { RequestRefundDialog } from "../RequestRefundDialog";
 import { ChatPanel } from "./ChatPanel";
-import { listEvidenceForAgent } from "@/lib/services/evidence";
+import { listEvidenceForAgent, occupiesQuota } from "@/lib/services/evidence";
 import { isEvidenceStorageAvailable } from "@/lib/storage";
 import { EvidenceList } from "@/components/EvidenceList";
 import { EvidenceUploader } from "@/components/EvidenceUploader";
@@ -56,6 +56,11 @@ export default async function PurchasedLeadDetailPage({
     listEvidenceForAgent(user.agentProfileId!, purchase.id),
   ]);
   const canUpload = isEvidenceStorageAvailable();
+  // El límite de tamaño es del caso: suman todas sus solicitudes.
+  const caseBytes = refundRequests
+    .flatMap((r) => r.evidenceFiles)
+    .filter((f) => occupiesQuota(f))
+    .reduce((sum, f) => sum + f.sizeBytes, 0);
   const availableProperties = myProperties.filter((p) => p.status === "DISPONIBLE");
   const sharedPropertyIds = new Set(sharedProperties.map((s) => s.propertyId));
 
@@ -235,7 +240,7 @@ export default async function PurchasedLeadDetailPage({
             </p>
           ) : canRequestRefund ? (
             <div className="mt-4">
-              <RequestRefundDialog leadPurchaseId={purchase.id} />
+              <RequestRefundDialog leadPurchaseId={purchase.id} canAttach={canUpload} />
             </div>
           ) : purchase.status === "CONTACTED" ? (
             <p className="mt-4 text-sm text-muted-2">
@@ -255,7 +260,7 @@ export default async function PurchasedLeadDetailPage({
           <Card className="mt-6 p-6">
             <h2 className="font-semibold">Evidencias de devolución</h2>
             {refundRequests.map((r) => {
-              const stored = r.evidenceFiles.filter((f) => f.status !== "DELETED");
+              const stored = r.evidenceFiles.filter((f) => occupiesQuota(f));
               return (
                 <div key={r.id} className="mt-4 border-t border-border pt-4">
                   <p className="text-sm">
@@ -268,7 +273,7 @@ export default async function PurchasedLeadDetailPage({
                       <EvidenceUploader
                         refundRequestId={r.id}
                         usedFiles={stored.length}
-                        usedBytes={stored.reduce((sum, f) => sum + f.sizeBytes, 0)}
+                        usedBytes={caseBytes}
                       />
                     ) : (
                       <p className="mt-3 text-sm text-muted-2">

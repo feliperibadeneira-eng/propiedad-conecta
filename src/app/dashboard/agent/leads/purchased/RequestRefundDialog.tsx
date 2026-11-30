@@ -9,7 +9,14 @@ import { REFUND_CATEGORY_LABELS } from "@/lib/enums";
 
 const initialState: RequestRefundState = {};
 
-export function RequestRefundDialog({ leadPurchaseId }: { leadPurchaseId: string }) {
+export function RequestRefundDialog({
+  leadPurchaseId,
+  canAttach,
+}: {
+  leadPurchaseId: string;
+  // Si en este entorno se pueden adjuntar archivos.
+  canAttach: boolean;
+}) {
   const dialogRef = useRef<HTMLDialogElement>(null);
   const [state, formAction, pending] = useActionState(
     requestRefundAction.bind(null, leadPurchaseId),
@@ -65,7 +72,9 @@ export function RequestRefundDialog({ leadPurchaseId }: { leadPurchaseId: string
           </label>
 
           <p className="mt-2 text-xs text-muted-2">
-            Después de enviar la solicitud puedes adjuntar archivos desde el detalle del lead.
+            {canAttach
+              ? "Después de enviar la solicitud puedes adjuntar archivos desde el detalle del lead."
+              : "Por ahora no es posible adjuntar archivos: describe la evidencia en el texto."}
           </p>
 
           {state.error && <p className="mt-3 text-sm text-danger">{state.error}</p>}

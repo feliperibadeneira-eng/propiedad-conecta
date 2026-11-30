@@ -10,9 +10,10 @@ export type EvidenceView = {
   sizeBytes: number;
   createdAt: Date;
   deletedAt: Date | null;
-  deletionReason: string | null;
   uploadedBy: { name: string };
-  deletedBy: { name: string } | null;
+  // Solo los recibe la vista de administración.
+  deletionReason?: string | null;
+  deletedBy?: { name: string } | null;
 };
 
 const STATUS_NOTE = {

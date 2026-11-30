@@ -103,7 +103,7 @@ export default async function AdminSettingsPage() {
                 <input
                   name={SETTINGS.deunaQrImage.key}
                   type="file"
-                  accept="image/jpeg,image/png,image/webp"
+                  accept="image/jpeg,image/png,image/webp,image/gif"
                   className={inputBase}
                 />
               </Field>

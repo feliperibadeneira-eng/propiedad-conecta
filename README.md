@@ -25,12 +25,19 @@ Abre http://localhost:3000. Copia `.env.example` a `.env` si no existe ya
 (el repo incluye un `.env` de desarrollo apuntando al Postgres local de
 `prisma dev`, así que normalmente no hace falta tocar nada para arrancar).
 
+El seed, los scripts de administradores y las pruebas solo escriben en una base
+local que puedan comprobar: `prisma dev --detach` (`npm run db:start`) o un
+PostgreSQL instalado en el equipo. Rechazan bases remotas, túneles y
+contenedores, y necesitan la herramienta `lsof` (incluida en macOS).
+
 ### Modo demo
 
-`/demo` existe solo en desarrollo local y requiere haber ingresado como
-administrador. Permite entrar como comprador o agente de demostración sin
-contraseña. En producción y en Vercel está deshabilitado, y las cuentas demo
-no administradoras no pueden iniciar sesión.
+La demo está apagada por defecto. Para usarla en desarrollo local define
+`DEMO_MODE="on"` en tu `.env`; solo funciona con `NODE_ENV` de desarrollo, fuera
+de Vercel y contra una base local. `/demo` requiere haber ingresado como
+administrador y permite entrar como comprador o agente de demostración sin
+contraseña. Con la demo apagada, las cuentas demo no administradoras (incluidas
+las que crea el seed) no pueden iniciar sesión.
 
 `npm run db:seed` crea las cuentas de ejemplo (dominio
 `@propiedadconecta.test`) y solo funciona contra una base local. La

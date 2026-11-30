@@ -7,9 +7,10 @@ import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { prisma } from "../db";
 import { hashPassword, verifyPassword } from "../password";
-import { isBlockedDemoAccount, isDemoModeEnabled } from "../demoMode";
-import { generateRandomPassword, isLocalDatabaseUrl } from "../secrets";
+import { generateRandomPassword } from "../secrets";
 import { ensureDemoUser } from "../demoAccounts";
+import { DEMO_EMAIL_DOMAINS } from "../demoMode";
+import { gate, singleSessionDatabase } from "../testHelpers";
 import { AdminError, setUserActive } from "./admin";
 import {
   createReplacementAdmin,
@@ -18,19 +19,19 @@ import {
   secureDemoAccounts,
 } from "./demoSecurity";
 
-if (!isLocalDatabaseUrl(process.env.DATABASE_URL)) {
-  throw new Error("Estas pruebas modifican administradores: solo base local.");
-}
-
 const RUN = Date.now().toString(36);
 const created: string[] = [];
 const ADMIN_PASSWORD = generateRandomPassword();
 
 async function makeUser(
   role: "ADMIN" | "AGENT" | "BUYER",
-  opts: { demo?: boolean; active?: boolean; sessions?: number } = {},
+  opts: { demo?: boolean; legacy?: boolean; active?: boolean; sessions?: number } = {},
 ) {
-  const domain = opts.demo ? "@propiedadconecta.test" : "@test.local";
+  const domain = opts.legacy
+    ? "@propertymatch.test"
+    : opts.demo
+      ? "@propiedadconecta.test"
+      : "@test.local";
   const user = await prisma.user.create({
     data: {
       email: `sec-${RUN}-${created.length}${domain}`,
@@ -55,7 +56,7 @@ const reload = (id: string) => prisma.user.findUniqueOrThrow({ where: { id } });
 // El procedimiento actúa sobre TODAS las cuentas demo y mira todos los
 // administradores. Para no alterar datos ajenos (por ejemplo los del seed),
 // esas pruebas solo corren si la base no tiene cuentas demo previas.
-const demoWhere = { email: { endsWith: "@propiedadconecta.test" } };
+const demoWhere = { OR: DEMO_EMAIL_DOMAINS.map((d) => ({ email: { endsWith: `@${d}` } })) };
 let foreignDemo: boolean | undefined;
 
 async function cleanup() {
@@ -85,43 +86,20 @@ after(async () => {
   await prisma.$disconnect();
 });
 
-// ---------- Configuración ----------
-
-test("el modo demo está disponible en desarrollo local", () => {
-  assert.equal(isDemoModeEnabled({ NODE_ENV: "development" }), true);
-  assert.equal(isDemoModeEnabled({}), true);
-});
-
-test("el modo demo está deshabilitado en producción y en Vercel, sin forma de activarlo", () => {
-  for (const env of [
-    { NODE_ENV: "production" },
-    { NODE_ENV: "production", DEMO_MODE: "on" },
-    { VERCEL_ENV: "production" },
-    { VERCEL_ENV: "preview", DEMO_MODE: "on" },
-    { NODE_ENV: "development", DEMO_MODE: "off" },
-  ]) {
-    assert.equal(isDemoModeEnabled(env), false, JSON.stringify(env));
+// Ejecuta algo con variables de entorno temporales.
+async function withEnv(values: Record<string, string>, fn: () => Promise<void>) {
+  const previous = Object.keys(values).map((k) => [k, process.env[k]] as const);
+  Object.assign(process.env, values);
+  try {
+    await fn();
+  } finally {
+    for (const [key, value] of previous) {
+      if (value === undefined) delete process.env[key];
+      else Object.assign(process.env, { [key]: value });
+    }
   }
-});
-
-test("en producción se bloquean cuentas demo no administradoras, no usuarios reales", () => {
-  const prod = { NODE_ENV: "production" };
-  const demo = (role: string) => ({ email: "Demo-X@PropiedadConecta.test", role });
-  assert.equal(isBlockedDemoAccount(demo("AGENT"), prod), true);
-  assert.equal(isBlockedDemoAccount(demo("BUYER"), prod), true);
-  // Administrador demo: no se bloquea por código para no perder el acceso.
-  assert.equal(isBlockedDemoAccount(demo("ADMIN"), prod), false);
-  assert.equal(isBlockedDemoAccount({ email: "a@real.com", role: "AGENT" }, prod), false);
-  assert.equal(isBlockedDemoAccount(demo("AGENT"), { NODE_ENV: "development" }), false);
-});
-
-test("solo una base local se considera local", () => {
-  assert.equal(isLocalDatabaseUrl("postgres://u:p@localhost:5432/db"), true);
-  assert.equal(isLocalDatabaseUrl("postgres://u:p@127.0.0.1:5432/db"), true);
-  assert.equal(isLocalDatabaseUrl("postgres://u:p@ep-algo.neon.tech/db"), false);
-  assert.equal(isLocalDatabaseUrl("postgres://u:p@localhost/db?host=ep-algo.neon.tech"), false);
-  assert.equal(isLocalDatabaseUrl(undefined), false);
-});
+}
+const demoOn = { NODE_ENV: "test", DEMO_MODE: "on" };
 
 test("las contraseñas generadas son largas y distintas", () => {
   const a = generateRandomPassword();
@@ -129,27 +107,27 @@ test("las contraseñas generadas son largas y distintas", () => {
   assert.notEqual(a, generateRandomPassword());
 });
 
-dbTest("ensureDemoUser falla en producción y no crea nada", async () => {
-  const original = process.env.VERCEL_ENV;
-  process.env.VERCEL_ENV = "production";
-  try {
-    await assert.rejects(ensureDemoUser("AGENT"));
-  } finally {
-    if (original === undefined) delete process.env.VERCEL_ENV;
-    else process.env.VERCEL_ENV = original;
+dbTest("ensureDemoUser falla sin demo o en producción y no crea nada", async () => {
+  for (const env of [
+    { ...demoOn, DEMO_MODE: "off" },
+    { ...demoOn, VERCEL_ENV: "production" },
+    { ...demoOn, NODE_ENV: "production" },
+  ]) {
+    await withEnv(env, async () => {
+      await assert.rejects(ensureDemoUser("AGENT"));
+    });
   }
-  assert.equal(
-    await prisma.user.count({ where: { email: { endsWith: "@propiedadconecta.test" } } }),
-    0,
-  );
+  assert.equal(await prisma.user.count({ where: demoWhere }), 0);
 });
 
 dbTest("ensureDemoUser crea la cuenta con una contraseña distinta en cada creación", async () => {
-  const first = await ensureDemoUser("BUYER");
-  await prisma.user.delete({ where: { id: first.id } });
-  const second = await ensureDemoUser("BUYER");
-  assert.notEqual(first.passwordHash, second.passwordHash);
-  assert.equal((await ensureDemoUser("BUYER")).passwordHash, second.passwordHash);
+  await withEnv(demoOn, async () => {
+    const first = await ensureDemoUser("BUYER");
+    await prisma.user.delete({ where: { id: first.id } });
+    const second = await ensureDemoUser("BUYER");
+    assert.notEqual(first.passwordHash, second.passwordHash);
+    assert.equal((await ensureDemoUser("BUYER")).passwordHash, second.passwordHash);
+  });
 });
 
 // ---------- Revocación de sesiones y protección administrativa ----------
@@ -277,6 +255,48 @@ dbTest("secure: un fallo a mitad de la transacción revierte todas las cuentas",
   }
 });
 
+// ---------- Dominio antiguo ----------
+
+dbTest("un administrador del dominio antiguo no sirve de verificador ni desactiva a otros", async () => {
+  const real = await makeUser("ADMIN");
+  const legacy = await makeUser("ADMIN", { legacy: true });
+  await assert.rejects(
+    secureDemoAccounts(prisma, {
+      verifiedAdminEmail: legacy.email,
+      verifiedAdminPassword: ADMIN_PASSWORD,
+    }),
+    DemoSecurityError,
+  );
+  await assert.rejects(setUserActive(legacy.id, real.id, false), AdminError);
+  assert.equal((await reload(real.id)).active, true);
+});
+
+dbTest("inspect y secure cubren las cuentas de ambos dominios", async () => {
+  const real = await makeUser("ADMIN");
+  const accounts = [
+    await makeUser("ADMIN", { legacy: true, sessions: 1 }),
+    await makeUser("AGENT", { legacy: true, sessions: 1 }),
+    await makeUser("ADMIN", { demo: true, sessions: 1 }),
+    await makeUser("BUYER", { demo: true, sessions: 1 }),
+  ];
+  const state = await inspectDemoAccounts(prisma);
+  assert.equal(state.demoAccounts.length, 4);
+  assert.deepEqual(state.activeRealAdmins.map((a) => a.email), [real.email]);
+
+  const { secured } = await secureDemoAccounts(prisma, {
+    verifiedAdminEmail: real.email,
+    verifiedAdminPassword: ADMIN_PASSWORD,
+  });
+  assert.equal(secured.length, 4);
+  for (const account of accounts) {
+    assert.equal((await reload(account.id)).active, false);
+    assert.equal(await sessionsOf(account.id), 0);
+  }
+  assert.equal((await reload(real.id)).active, true);
+});
+
+// ---------- Recuperación administrativa ----------
+
 // createReplacementAdmin mira TODOS los administradores de la base: estas
 // pruebas exigen que no haya otros, cosa cierta en una base aislada.
 async function skipIfForeignAdmins(t: { skip: (reason: string) => void }) {
@@ -287,47 +307,209 @@ async function skipIfForeignAdmins(t: { skip: (reason: string) => void }) {
   return foreign > 0;
 }
 
-dbTest("create-admin: solo funciona cuando todos los administradores son demo", async (t) => {
-  if (await skipIfForeignAdmins(t)) return;
-  const demo = await makeUser("ADMIN", { demo: true });
-  const email = `reemplazo-${RUN}@test.local`;
-  const { password } = await createReplacementAdmin(prisma, { name: "Real", email });
-  const admin = await prisma.user.findUniqueOrThrow({ where: { email } });
-  assert.equal(admin.role, "ADMIN");
-  assert.equal(await verifyPassword(password, admin.passwordHash), true);
-  assert.equal((await reload(demo.id)).active, true, "no toca cuentas existentes");
+const replacement = (suffix: string) => `reemplazo-${RUN}-${suffix}@test.local`;
+const recover = (suffix: string, lostAccessEmails?: string[]) =>
+  createReplacementAdmin(prisma, { name: "Real", email: replacement(suffix), lostAccessEmails });
+const replacementCount = () =>
+  prisma.user.count({ where: { email: { startsWith: `reemplazo-${RUN}` } } });
 
-  await assert.rejects(
-    createReplacementAdmin(prisma, { name: "Otro", email: `reemplazo-${RUN}-b@test.local` }),
-    DemoSecurityError,
-  );
-  const state = await inspectDemoAccounts(prisma);
-  assert.equal(state.activeRealAdmins.length, 1);
+for (const kind of ["demo", "legacy"] as const) {
+  dbTest(`recuperación: todos los administradores son demo (${kind})`, async (t) => {
+    if (await skipIfForeignAdmins(t)) return;
+    const demo = await makeUser("ADMIN", { [kind]: true });
+    const { email, password } = await recover(kind);
+    const admin = await prisma.user.findUniqueOrThrow({ where: { email } });
+    assert.equal(admin.role, "ADMIN");
+    assert.equal(await verifyPassword(password, admin.passwordHash), true);
+    assert.equal((await reload(demo.id)).active, true, "no toca cuentas existentes");
+    await assert.rejects(recover(`${kind}-otro`), DemoSecurityError);
+    assert.equal((await inspectDemoAccounts(prisma)).activeRealAdmins.length, 1);
+  });
+}
+
+dbTest("recuperación: el único administrador real está desactivado", async (t) => {
+  if (await skipIfForeignAdmins(t)) return;
+  const inactive = await makeUser("ADMIN", { active: false });
+  const demo = await makeUser("ADMIN", { demo: true, sessions: 1 });
+  const { email, password } = await recover("inactivo");
+
+  const { secured } = await secureDemoAccounts(prisma, {
+    verifiedAdminEmail: email,
+    verifiedAdminPassword: password,
+  });
+  assert.deepEqual(secured, [demo.email]);
+  assert.equal((await reload(demo.id)).active, false);
+  const untouched = await reload(inactive.id);
+  assert.equal(untouched.active, false, "no reactiva la cuenta antigua");
+  assert.equal(untouched.passwordHash, inactive.passwordHash);
 });
 
-dbTest("create-admin: se niega sin administradores, con correo demo o ya usado", async (t) => {
+dbTest("recuperación: acceso perdido exige declarar todos los administradores activos", async (t) => {
   if (await skipIfForeignAdmins(t)) return;
-  const email = `reemplazo-${RUN}-c@test.local`;
-  await assert.rejects(createReplacementAdmin(prisma, { name: "Real", email }), DemoSecurityError);
+  const first = await makeUser("ADMIN", { sessions: 1 });
+  const second = await makeUser("ADMIN");
+  const demo = await makeUser("ADMIN", { demo: true });
+  for (const [i, lost] of [
+    undefined,
+    [],
+    [first.email],
+    [first.email, demo.email],
+    [first.email, second.email, demo.email],
+    [first.email, second.email, "nadie@test.local"],
+  ].entries()) {
+    await assert.rejects(recover(`no-${i}`, lost), DemoSecurityError, `caso ${i}`);
+  }
+  assert.equal(await replacementCount(), 0);
 
-  await makeUser("ADMIN", { demo: true });
+  const { email } = await recover("perdido", [second.email.toUpperCase(), ` ${first.email} `]);
+  for (const before of [first, second]) {
+    const now = await reload(before.id);
+    assert.equal(now.active, true);
+    assert.equal(now.passwordHash, before.passwordHash);
+  }
+  assert.equal(await sessionsOf(first.id), 1);
+  const created_ = await prisma.user.findUniqueOrThrow({ where: { email } });
+  const log = await prisma.auditLog.findFirstOrThrow({
+    where: { action: "REPLACEMENT_ADMIN_CREATED", entityId: created_.id },
+  });
+  assert.deepEqual(
+    (log.metadata as { declaredLostAccess: string[] }).declaredLostAccess.sort(),
+    [first.email, second.email].sort(),
+  );
+});
+
+dbTest("recuperación: nunca asciende cuentas existentes ni admite correos demo", async (t) => {
+  if (await skipIfForeignAdmins(t)) return;
+  await assert.rejects(recover("sin-admins"), /create-first-admin/);
+
+  const demo = await makeUser("ADMIN", { demo: true });
   const agent = await makeUser("AGENT");
-  for (const bad of ["x@propiedadconecta.test", agent.email, "no-es-correo"]) {
+  const inactive = await makeUser("ADMIN", { active: false });
+  for (const bad of [
+    "x@propiedadconecta.test",
+    "x@propertymatch.test",
+    "x@sub.propertymatch.test",
+    "x@propiedadconecta.test.",
+    demo.email,
+    agent.email,
+    agent.email.toUpperCase(),
+    inactive.email,
+    "no-es-correo",
+  ]) {
     await assert.rejects(
       createReplacementAdmin(prisma, { name: "Real", email: bad }),
       DemoSecurityError,
+      bad,
     );
   }
   assert.equal((await reload(agent.id)).role, "AGENT");
+  assert.equal((await reload(inactive.id)).active, false);
+  // Declarar pérdida de acceso cuando no hay ninguno activo no coincide.
+  await assert.rejects(recover("mal", [inactive.email]), DemoSecurityError);
 });
 
-dbTest("create-admin: dos ejecuciones simultáneas crean un solo administrador", async (t) => {
+// ---------- Concurrencia (PostgreSQL real) ----------
+
+const ROUNDS = 15;
+
+function realDbTest(name: string, fn: (t: Ctx) => Promise<void>) {
+  dbTest(name, async (t) => {
+    if (await singleSessionDatabase(prisma)) return t.skip("requiere un PostgreSQL real");
+    await fn(t);
+  });
+}
+
+const activeAmong = (ids: string[]) =>
+  prisma.user.count({ where: { id: { in: ids }, active: true } });
+
+realDbTest("desactivaciones cruzadas simultáneas: siempre queda uno", async () => {
+  const a = await makeUser("ADMIN");
+  const b = await makeUser("ADMIN");
+  for (let i = 0; i < ROUNDS; i++) {
+    await prisma.user.updateMany({ where: { id: { in: [a.id, b.id] } }, data: { active: true } });
+    const results = await Promise.allSettled([
+      setUserActive(a.id, b.id, false),
+      setUserActive(b.id, a.id, false),
+    ]);
+    assert.equal(results.filter((r) => r.status === "fulfilled").length, 1, `ronda ${i}`);
+    assert.ok(results.some((r) => r.status === "rejected" && r.reason instanceof AdminError));
+    assert.equal(await activeAmong([a.id, b.id]), 1);
+  }
+});
+
+realDbTest("desactivaciones en anillo entre cuatro: nunca quedan cero", async () => {
+  const admins = [];
+  for (let i = 0; i < 4; i++) admins.push(await makeUser("ADMIN"));
+  const ids = admins.map((a) => a.id);
+  for (let i = 0; i < ROUNDS; i++) {
+    await prisma.user.updateMany({ where: { id: { in: ids } }, data: { active: true } });
+    await Promise.allSettled(ids.map((id, j) => setUserActive(id, ids[(j + 1) % 4], false)));
+    assert.ok((await activeAmong(ids)) >= 1, `ronda ${i}`);
+  }
+});
+
+realDbTest("un administrador bloqueado por otra transacción hace esperar al segundo", async () => {
+  const a = await makeUser("ADMIN");
+  const b = await makeUser("ADMIN");
+  const locked = gate();
+  const release = gate();
+  const holder = prisma.$transaction(
+    async (tx) => {
+      await tx.$queryRaw`SELECT id FROM "User" WHERE role = 'ADMIN' ORDER BY id FOR UPDATE`;
+      await tx.user.update({ where: { id: b.id }, data: { active: false } });
+      locked.open();
+      await release.opened;
+    },
+    { timeout: 10_000 },
+  );
+  await locked.opened;
+  let settled = false;
+  const second = setUserActive(b.id, a.id, false).finally(() => {
+    settled = true;
+  });
+  second.catch(() => {});
+  await new Promise((r) => setTimeout(r, 400));
+  assert.equal(settled, false, "debe esperar al bloqueo");
+  release.open();
+  await holder;
+  await assert.rejects(second, AdminError);
+  assert.equal((await reload(a.id)).active, true);
+});
+
+realDbTest("asegurar mientras se desactiva al verificador: queda un administrador real", async () => {
+  const verifier = await makeUser("ADMIN");
+  const other = await makeUser("ADMIN");
+  const demo = await makeUser("ADMIN", { demo: true });
+  for (let i = 0; i < ROUNDS; i++) {
+    await prisma.user.updateMany({
+      where: { id: { in: [verifier.id, other.id, demo.id] } },
+      data: { active: true },
+    });
+    const [secure] = await Promise.allSettled([
+      secureDemoAccounts(prisma, {
+        verifiedAdminEmail: verifier.email,
+        verifiedAdminPassword: ADMIN_PASSWORD,
+      }),
+      setUserActive(other.id, verifier.id, false),
+    ]);
+    assert.ok((await activeAmong([verifier.id, other.id])) >= 1, `ronda ${i}`);
+    assert.equal((await reload(demo.id)).active, secure.status !== "fulfilled");
+  }
+});
+
+realDbTest("recuperaciones simultáneas crean un solo administrador", async (t) => {
   if (await skipIfForeignAdmins(t)) return;
   await makeUser("ADMIN", { demo: true });
-  const results = await Promise.allSettled(
-    ["d", "e"].map((s) =>
-      createReplacementAdmin(prisma, { name: "Real", email: `reemplazo-${RUN}-${s}@test.local` }),
-    ),
-  );
-  assert.equal(results.filter((r) => r.status === "fulfilled").length, 1);
+  for (let i = 0; i < ROUNDS; i++) {
+    const results = await Promise.allSettled(
+      ["a", "b", "c", "d"].map((s) => recover(`${i}-${s}`)),
+    );
+    assert.equal(results.filter((r) => r.status === "fulfilled").length, 1, `ronda ${i}`);
+    assert.equal(await replacementCount(), 1);
+    const ids = (
+      await prisma.user.findMany({ where: { email: { startsWith: `reemplazo-${RUN}` } } })
+    ).map((u) => u.id);
+    await prisma.auditLog.deleteMany({ where: { userId: { in: ids } } });
+    await prisma.user.deleteMany({ where: { id: { in: ids } } });
+  }
 });

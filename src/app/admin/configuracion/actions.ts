@@ -15,7 +15,10 @@ export async function updateSettingsAction(formData: FormData) {
   // adjuntó algo inválido (no es imagen, o pesa de más), se ignora en vez
   // de romper el guardado del resto de la configuración.
   try {
-    const qrFile = await parseImageFormFile(formData.get(SETTINGS.deunaQrImage.key));
+    const qrFile = await parseImageFormFile(formData.get(SETTINGS.deunaQrImage.key), {
+      compatible: true,
+      acceptGif: true,
+    });
     if (qrFile) {
       await setSetting(
         SETTINGS.deunaQrImage,

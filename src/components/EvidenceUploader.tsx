@@ -96,8 +96,8 @@ export function EvidenceUploader({
         />
       </label>
       <p className="mt-1 text-xs text-muted-2">
-        JPEG, PNG, WebP o PDF. Máximo 10MB por archivo, {EVIDENCE_MAX_FILES} archivos y 25MB en
-        total.
+        JPEG, PNG, WebP o PDF. Máximo 10MB por archivo y {EVIDENCE_MAX_FILES} archivos por
+        solicitud; 25MB en total para este lead.
       </p>
       {selected.length > 0 && (
         <>

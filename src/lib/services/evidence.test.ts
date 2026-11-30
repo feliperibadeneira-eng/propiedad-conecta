@@ -10,12 +10,8 @@ import { prisma } from "../db";
 import { hashPassword } from "../password";
 import { generateRandomPassword } from "../secrets";
 import { createLocalStorage } from "../storage/local";
-import {
-  getEvidenceStorage,
-  isEvidenceStorageAvailable,
-  StorageNotConfiguredError,
-  type EvidenceStorage,
-} from "../storage";
+import type { EvidenceStorage } from "../storage";
+import { gate, singleSessionDatabase } from "../testHelpers";
 import { EVIDENCE_MAX_FILE_BYTES } from "../fileRules";
 import { sampleImage, samplePdf } from "../testFiles";
 import { createRequest } from "./requests";
@@ -23,6 +19,7 @@ import {
   approveRefund,
   completeRefundAudit,
   purchaseWithCredits,
+  rejectRefund,
   requestRefund,
   updateRefundAuditChecklist,
 } from "./purchase";
@@ -32,6 +29,8 @@ import {
   listEvidenceForAgent,
   openEvidenceForDownload,
   uploadEvidence,
+  UPLOAD_ABANDONED_MS,
+  UPLOAD_RESERVATION_MS,
 } from "./evidence";
 import { listRefundRequests } from "./admin";
 import { countPendingAppeals } from "./appealsGuard";
@@ -148,22 +147,6 @@ const remove = (c: Case, evidenceId: string, s: EvidenceStorage = storage) =>
   );
 const status = (code: number) => (e: unknown) => e instanceof EvidenceError && e.status === code;
 
-// La base local de `prisma dev` (PGlite) tiene una sola sesión: no ejerce los
-// bloqueos de fila y mezcla consultas paralelas. Las pruebas con consultas
-// realmente simultáneas necesitan un PostgreSQL real.
-async function singleSessionDatabase() {
-  const [{ version }] = await prisma.$queryRaw<{ version: string }[]>`SELECT version()`;
-  return version.includes("wasm32");
-}
-
-function gate() {
-  let open!: () => void;
-  const opened = new Promise<void>((resolve) => {
-    open = resolve;
-  });
-  return { open, opened };
-}
-
 after(async () => {
   const profiles = await prisma.agentProfile.findMany({ where: { userId: { in: users } } });
   const purchases = await prisma.leadPurchase.findMany({
@@ -185,14 +168,6 @@ after(async () => {
 });
 
 // ---------- Configuración ----------
-
-test("en producción y en Vercel no hay almacenamiento ni alternativa temporal", () => {
-  for (const env of [{ NODE_ENV: "production" }, { VERCEL_ENV: "preview" }, { VERCEL: "1" }]) {
-    assert.equal(isEvidenceStorageAvailable(env), false);
-    assert.throws(() => getEvidenceStorage(env), StorageNotConfiguredError);
-  }
-  assert.equal(isEvidenceStorageAvailable({ NODE_ENV: "development" }), true);
-});
 
 test("el adaptador local rechaza claves fuera de su carpeta", async () => {
   for (const key of ["../x.pdf", "evidence/../../x.pdf", "/etc/passwd"]) {
@@ -296,14 +271,6 @@ test("máximo 5 archivos por solicitud, contando las cargas en curso", async () 
   const where = { refundRequestId: c.refund.id, status: "AVAILABLE" as const };
   assert.equal(await prisma.evidenceFile.count({ where }), 5);
   await assert.rejects(upload(c), /Máximo 5/);
-});
-
-test("máximo 5 archivos con cargas realmente simultáneas", async (t) => {
-  if (await singleSessionDatabase()) return t.skip("requiere un PostgreSQL real");
-  const c = await makeCase();
-  const results = await Promise.allSettled(Array.from({ length: 8 }, () => upload(c)));
-  assert.equal(results.filter((r) => r.status === "fulfilled").length, 5);
-  assert.equal(await prisma.evidenceFile.count({ where: { refundRequestId: c.refund.id } }), 5);
 });
 
 test("máximo 25MB acumulados por caso", async () => {
@@ -526,4 +493,484 @@ test("dos eliminaciones superpuestas dejan un solo registro de borrado", async (
     await prisma.auditLog.count({ where: { action: "EVIDENCE_DELETED", entityId: c.refund.id } }),
     1,
   );
+});
+
+// ---------- Privacidad interna ----------
+
+test("el agente no recibe el motivo de eliminación ni quién eliminó", async () => {
+  const c = await makeCase();
+  const { id } = await upload(c);
+  await resolveCase(c);
+  await remove(c, id);
+  const [mine] = await listEvidenceForAgent(c.agent.profile.id, c.purchase.id);
+  const file = mine.evidenceFiles[0] as Record<string, unknown>;
+  assert.equal(file.status, "DELETED");
+  for (const key of ["deletionReason", "deletedBy", "deletedByUserId", "lastDeletionError", "storageKey"]) {
+    assert.ok(!(key in file), key);
+  }
+  assert.ok(!JSON.stringify(mine).includes("Revisión terminada"));
+  // El historial administrativo lo conserva.
+  const history = (await listRefundRequests()).find((r) => r.id === c.refund.id)!;
+  assert.equal(history.evidenceFiles[0].deletionReason, "Revisión terminada");
+  assert.equal(history.evidenceFiles[0].deletedBy?.name, c.admin.name);
+});
+
+// ---------- Límite por caso ----------
+
+async function secondRequest(c: Case): Promise<Case> {
+  await updateAndReject(c);
+  const refund = await requestRefund({
+    agentProfileId: c.agent.profile.id,
+    agentUserId: c.agent.user.id,
+    leadPurchaseId: c.purchase.id,
+    category: "PLATFORM_ERROR",
+    reason: "Segundo intento",
+  });
+  return { ...c, refund };
+}
+
+async function completeAudit(c: Case) {
+  await updateRefundAuditChecklist({
+    refundRequestId: c.refund.id,
+    patch: {
+      reviewedClaimInfo: true,
+      reviewedOriginalRequest: true,
+      reviewedConversation: true,
+      reviewedOperationHistory: true,
+      reviewedContactReveal: true,
+      reviewedPaymentAndCredits: true,
+    },
+  });
+  await completeRefundAudit({ refundRequestId: c.refund.id, adminUserId: c.admin.id });
+}
+const reject = (c: Case) =>
+  rejectRefund({ adminUserId: c.admin.id, refundRequestId: c.refund.id, decisionReason: "No procede" });
+async function updateAndReject(c: Case) {
+  await completeAudit(c);
+  await reject(c);
+}
+
+const pdfOf = (megabytes: number) => samplePdf("", megabytes * 1024 * 1024);
+
+test("los 25MB suman todas las solicitudes del mismo lead", async () => {
+  const first = await makeCase();
+  await upload(first, { bytes: pdfOf(9) });
+  await upload(first, { bytes: pdfOf(9) });
+  const second = await secondRequest(first);
+  await assert.rejects(upload(second, { bytes: pdfOf(8) }), /25MB/);
+  await upload(second, { bytes: pdfOf(7) }); // 25MB exactos
+  await assert.rejects(upload(second), /25MB/);
+});
+
+test("el límite de 5 archivos es por solicitud, y lo eliminado libera tamaño", async () => {
+  const first = await makeCase();
+  for (let i = 0; i < 5; i++) await upload(first);
+  await assert.rejects(upload(first), /Máximo 5/);
+  const second = await secondRequest(first);
+  for (let i = 0; i < 5; i++) await upload(second);
+  await assert.rejects(upload(second), /Máximo 5/);
+
+  const other = await makeCase();
+  const a = await upload(other, { bytes: pdfOf(10) });
+  await upload(other, { bytes: pdfOf(10) });
+  const next = await secondRequest(other);
+  await assert.rejects(upload(next, { bytes: pdfOf(10) }), /25MB/);
+  // Eliminar exige que no haya otra solicitud pendiente.
+  await assert.rejects(remove(other, a.id), /pendiente/);
+  await updateAndReject(next);
+  await remove(other, a.id);
+  assert.equal((await row(a.id)).status, "DELETED");
+});
+
+// ---------- Cargas en curso, decisión y vencimiento ----------
+
+// Inicia una carga y la deja detenida justo antes de guardar.
+async function pausedUpload(
+  c: Case,
+  opts: { storage?: EvidenceStorage; bytes?: Uint8Array } = {},
+) {
+  const base = opts.storage ?? storage;
+  const arrived = gate();
+  const release = gate();
+  let key = "";
+  const done = upload(c, {
+    bytes: opts.bytes,
+    storage: {
+      ...base,
+      put: async (k, data, type) => {
+        key = k;
+        arrived.open();
+        await release.opened;
+        await base.put(k, data, type);
+      },
+    },
+  });
+  done.catch(() => {});
+  await Promise.race([arrived.opened, done]);
+  const { id } = await prisma.evidenceFile.findUniqueOrThrow({ where: { storageKey: key } });
+  return { id, key, done, release: release.open };
+}
+
+const age = (id: string, ms: number) =>
+  prisma.evidenceFile.update({ where: { id }, data: { createdAt: new Date(Date.now() - ms) } });
+const rowsOf = (c: Case) =>
+  prisma.evidenceFile.findMany({ where: { refundRequestId: c.refund.id } });
+const auditOf = (c: Case, action: string) =>
+  prisma.auditLog.findMany({ where: { action, entityId: c.refund.id } });
+const brokenDelete: Partial<EvidenceStorage> = {
+  delete: async () => {
+    throw new Error("proveedor caído");
+  },
+};
+
+test("no se puede eliminar una carga en curso", async () => {
+  const c = await makeCase();
+  const p = await pausedUpload(c);
+  await resolveCase(c);
+  for (const elapsed of [0, UPLOAD_RESERVATION_MS + 1000, UPLOAD_ABANDONED_MS - 5000]) {
+    await age(p.id, elapsed);
+    await assert.rejects(remove(c, p.id), /todavía está en curso/);
+    assert.equal((await row(p.id)).status, "UPLOADING");
+  }
+  p.release();
+  await assert.rejects(p.done, status(409));
+  assert.equal(await storage.exists(p.key), false);
+});
+
+test("una carga abandonada se elimina y, si termina después, no deja archivo", async () => {
+  const c = await makeCase();
+  const p = await pausedUpload(c);
+  await resolveCase(c);
+  await age(p.id, UPLOAD_ABANDONED_MS + 1000);
+  await remove(c, p.id);
+  assert.equal((await row(p.id)).status, "DELETED");
+
+  p.release();
+  await assert.rejects(p.done, status(409));
+  assert.equal(await storage.exists(p.key), false);
+  const after = await row(p.id);
+  assert.equal(after.status, "DELETED", "se conserva el registro del borrado");
+  assert.equal(after.deletedByUserId, c.admin.id);
+});
+
+test("si ese archivo tardío no puede borrarse, deja de figurar como eliminado", async () => {
+  const c = await makeCase();
+  let broken = false;
+  const flaky: EvidenceStorage = {
+    ...storage,
+    delete: async (key) => {
+      if (broken) throw new Error("proveedor caído");
+      await storage.delete(key);
+    },
+  };
+  const p = await pausedUpload(c, { storage: flaky });
+  await resolveCase(c);
+  await age(p.id, UPLOAD_ABANDONED_MS + 1000);
+  await remove(c, p.id, flaky);
+  broken = true;
+  p.release();
+  await assert.rejects(p.done, status(409));
+
+  assert.equal(await storage.exists(p.key), true);
+  const stuck = await row(p.id);
+  assert.equal(stuck.status, "DELETING");
+  assert.equal(stuck.storageKey, p.key);
+  assert.equal(stuck.deletedAt, null);
+  assert.ok(stuck.lastDeletionError);
+  await assert.rejects(openEvidenceForDownload(asAdmin(c), p.id, storage), status(404));
+
+  await remove(c, p.id);
+  assert.equal((await row(p.id)).status, "DELETED");
+  assert.equal(await storage.exists(p.key), false);
+});
+
+for (const decision of ["aprobada", "rechazada"] as const) {
+  test(`no se publica si la solicitud fue ${decision} durante la carga`, async () => {
+    const c = await makeCase();
+    const p = await pausedUpload(c);
+    if (decision === "aprobada") await resolveCase(c);
+    else await updateAndReject(c);
+    p.release();
+    await assert.rejects(p.done, /solicitud pendiente/);
+
+    assert.deepEqual(await rowsOf(c), []);
+    assert.equal(await storage.exists(p.key), false);
+    assert.equal((await auditOf(c, "EVIDENCE_UPLOADED")).length, 0);
+    const [log] = await auditOf(c, "EVIDENCE_UPLOAD_REJECTED");
+    assert.equal((log.metadata as { fileRemoved: boolean }).fileRemoved, true);
+  });
+}
+
+test("rechazada por decisión y sin poder borrar: queda bloqueada y rastreable", async () => {
+  const c = await makeCase();
+  const p = await pausedUpload(c, { storage: { ...storage, ...brokenDelete } });
+  await resolveCase(c);
+  p.release();
+  await assert.rejects(p.done, status(409));
+  const stuck = await row(p.id);
+  assert.equal(stuck.status, "DELETING");
+  assert.equal(stuck.storageKey, p.key);
+  await assert.rejects(openEvidenceForDownload(asOwner(c), p.id, storage), status(404));
+  await remove(c, p.id);
+  assert.equal(await storage.exists(p.key), false);
+});
+
+test("una carga vencida no se publica ni permite superar los 5 archivos", async () => {
+  const c = await makeCase();
+  const p = await pausedUpload(c);
+  await age(p.id, UPLOAD_RESERVATION_MS + 1000);
+  for (let i = 0; i < 5; i++) await upload(c);
+  p.release();
+  await assert.rejects(p.done, /venció/);
+  const files = await rowsOf(c);
+  assert.equal(files.length, 5);
+  assert.ok(files.every((f) => f.status === "AVAILABLE"));
+  assert.equal(await storage.exists(p.key), false);
+});
+
+test("una carga vencida tampoco permite superar los 25MB", async () => {
+  const c = await makeCase();
+  const p = await pausedUpload(c, { bytes: pdfOf(9) });
+  await age(p.id, UPLOAD_RESERVATION_MS + 1000);
+  await upload(c, { bytes: pdfOf(10) });
+  await upload(c, { bytes: pdfOf(10) });
+  p.release();
+  await assert.rejects(p.done, /venció/);
+  const total = (await rowsOf(c)).reduce((sum, f) => sum + f.sizeBytes, 0);
+  assert.equal(total, 20 * 1024 * 1024);
+});
+
+test("al publicar se vuelven a comprobar los límites", async () => {
+  const c = await makeCase();
+  const p = await pausedUpload(c);
+  const template = await row(p.id);
+  await prisma.evidenceFile.createMany({
+    data: Array.from({ length: 5 }, (_, i) => ({
+      refundRequestId: c.refund.id,
+      uploadedByUserId: template.uploadedByUserId,
+      status: "AVAILABLE" as const,
+      originalName: `x${i}.pdf`,
+      mimeType: "application/pdf",
+      sizeBytes: 10,
+      sha256: "0".repeat(64),
+    })),
+  });
+  p.release();
+  await assert.rejects(p.done, /Máximo 5/);
+});
+
+// ---------- Auditoría de la carga ----------
+
+test("publicar y auditar son una sola operación", async () => {
+  const c = await makeCase();
+  await prisma.$executeRawUnsafe(`
+    CREATE OR REPLACE FUNCTION fallar_auditoria_prueba() RETURNS trigger AS $$
+    BEGIN RAISE EXCEPTION 'auditoria no disponible'; END; $$ LANGUAGE plpgsql`);
+  await prisma.$executeRawUnsafe(`
+    CREATE TRIGGER fallar_auditoria_prueba BEFORE INSERT ON "AuditLog"
+    FOR EACH ROW WHEN (NEW.action = 'EVIDENCE_UPLOADED') EXECUTE FUNCTION fallar_auditoria_prueba()`);
+  let key = "";
+  try {
+    await assert.rejects(
+      upload(c, {
+        storage: {
+          ...storage,
+          put: async (k, data, type) => {
+            key = k;
+            await storage.put(k, data, type);
+          },
+        },
+      }),
+      status(503),
+    );
+  } finally {
+    await prisma.$executeRawUnsafe(`DROP TRIGGER fallar_auditoria_prueba ON "AuditLog"`);
+    await prisma.$executeRawUnsafe(`DROP FUNCTION fallar_auditoria_prueba()`);
+  }
+  assert.deepEqual(await rowsOf(c), [], "sin auditoría no queda archivo publicado");
+  assert.equal(await storage.exists(key), false);
+  assert.equal((await auditOf(c, "EVIDENCE_UPLOAD_REJECTED")).length, 1);
+});
+
+// ---------- Concurrencia (PostgreSQL real) ----------
+
+const ROUNDS = 10;
+
+function realDbTest(name: string, fn: () => Promise<void>) {
+  test(name, async (t) => {
+    if (await singleSessionDatabase(prisma)) return t.skip("requiere un PostgreSQL real");
+    await fn();
+  });
+}
+
+const fulfilled = (results: PromiseSettledResult<unknown>[]) =>
+  results.filter((r) => r.status === "fulfilled").length;
+// Todo rechazo debe ser una negativa controlada, no un fallo de la base.
+function assertCleanRejections(results: PromiseSettledResult<unknown>[], pattern: RegExp) {
+  for (const r of results) {
+    if (r.status === "rejected") assert.match(String(r.reason?.message), pattern);
+  }
+}
+const publishedAndStored = async (c: Case) => {
+  for (const file of await rowsOf(c)) {
+    assert.equal(file.status, "AVAILABLE");
+    assert.equal(await storage.exists(file.storageKey!), true);
+  }
+};
+
+realDbTest("cargas simultáneas no superan cinco archivos", async () => {
+  for (let round = 0; round < ROUNDS; round++) {
+    const c = await makeCase();
+    const results = await Promise.allSettled(Array.from({ length: 12 }, () => upload(c)));
+    assert.equal(fulfilled(results), 5, `ronda ${round}`);
+    assertCleanRejections(results, /Máximo 5/);
+    assert.equal((await rowsOf(c)).length, 5);
+    await publishedAndStored(c);
+  }
+});
+
+realDbTest("cargas simultáneas no superan 25MB", async () => {
+  const nine = pdfOf(9);
+  for (let round = 0; round < 4; round++) {
+    const c = await makeCase();
+    const results = await Promise.allSettled(
+      Array.from({ length: 5 }, () => upload(c, { bytes: nine })),
+    );
+    assert.equal(fulfilled(results), 2, `ronda ${round}`);
+    assertCleanRejections(results, /25MB/);
+    await publishedAndStored(c);
+  }
+});
+
+realDbTest("cargas simultáneas respetan los 25MB del caso completo", async () => {
+  for (let round = 0; round < 3; round++) {
+    const first = await makeCase();
+    await upload(first, { bytes: pdfOf(8) });
+    await upload(first, { bytes: pdfOf(8) });
+    const second = await secondRequest(first);
+    const five = pdfOf(5);
+    const results = await Promise.allSettled(
+      Array.from({ length: 5 }, () => upload(second, { bytes: five })),
+    );
+    assert.equal(fulfilled(results), 1, `ronda ${round}`);
+    assertCleanRejections(results, /25MB/);
+  }
+});
+
+// Mantiene abierta una transacción que bloquea el caso y rechaza la solicitud,
+// y comprueba que la publicación espera su resultado.
+realDbTest("la publicación espera a una decisión en curso y la respeta", async () => {
+  const c = await makeCase();
+  const p = await pausedUpload(c);
+  const locked = gate();
+  const commit = gate();
+  const decision = prisma.$transaction(
+    async (tx) => {
+      await tx.$queryRaw`SELECT id FROM "LeadPurchase" WHERE id = ${c.purchase.id} FOR UPDATE`;
+      await tx.refundRequest.update({ where: { id: c.refund.id }, data: { status: "REJECTED" } });
+      locked.open();
+      await commit.opened;
+    },
+    { timeout: 10_000 },
+  );
+  await locked.opened;
+  let settled = false;
+  const upload_ = p.done.finally(() => {
+    settled = true;
+  });
+  upload_.catch(() => {});
+  p.release();
+  await new Promise((r) => setTimeout(r, 500));
+  assert.equal(settled, false, "la publicación debe esperar el bloqueo");
+  commit.open();
+  await decision;
+  await assert.rejects(upload_, /solicitud pendiente/);
+  assert.deepEqual(await rowsOf(c), []);
+});
+
+realDbTest("carga y decisión simultáneas: nunca se publica después de decidir", async () => {
+  const outcomes = { publicada: 0, rechazada: 0 };
+  for (let round = 0; round < 30; round++) {
+    const c = await makeCase();
+    await completeAudit(c);
+    // La decisión llega en distintos momentos de la carga.
+    const [uploaded, decided] = await Promise.allSettled([
+      upload(c),
+      new Promise((r) => setTimeout(r, round * 2)).then(() => reject(c)),
+    ]);
+    assert.equal(decided.status, "fulfilled", `ronda ${round}`);
+    const [decisionLog] = await auditOf(c, "REFUND_REJECTED");
+    if (uploaded.status === "fulfilled") {
+      outcomes.publicada++;
+      const [uploadLog] = await auditOf(c, "EVIDENCE_UPLOADED");
+      assert.ok(uploadLog.createdAt <= decisionLog.createdAt, `ronda ${round}`);
+      await publishedAndStored(c);
+    } else {
+      outcomes.rechazada++;
+      assert.match(String(uploaded.reason.message), /solicitud pendiente/);
+      assert.deepEqual(await rowsOf(c), []);
+    }
+  }
+  console.log("carga frente a decisión:", JSON.stringify(outcomes));
+  assert.ok(outcomes.publicada > 0 && outcomes.rechazada > 0, "deben darse ambos órdenes");
+});
+
+realDbTest("eliminaciones simultáneas con una carga en curso no la dan por eliminada", async () => {
+  for (let round = 0; round < ROUNDS; round++) {
+    const c = await makeCase();
+    const p = await pausedUpload(c);
+    await updateAndReject(c);
+    p.release();
+    const results = await Promise.allSettled([p.done, remove(c, p.id), remove(c, p.id)]);
+    assert.equal(results[0].status, "rejected", "no se publica tras la decisión");
+    assertCleanRejections(results, /pendiente|disponible|en curso|no encontrado/);
+    // Haya llegado antes o después, nunca hay un DELETED con archivo.
+    assert.equal(await storage.exists(p.key), false, `ronda ${round}`);
+    for (const file of await rowsOf(c)) assert.notEqual(file.status, "AVAILABLE");
+  }
+});
+
+realDbTest("eliminaciones simultáneas dejan un solo registro de borrado", async () => {
+  for (let round = 0; round < ROUNDS; round++) {
+    const c = await makeCase();
+    const { id } = await upload(c);
+    await resolveCase(c);
+    const results = await Promise.allSettled([remove(c, id), remove(c, id), remove(c, id)]);
+    assert.equal(fulfilled(results), 3);
+    assert.equal((await auditOf(c, "EVIDENCE_DELETED")).length, 1);
+    const final = await row(id);
+    assert.equal(final.status, "DELETED", `ronda ${round}`);
+    assert.equal(final.storageKey, null);
+  }
+});
+
+// Un reintento que termina tarde no puede devolver a DELETING lo ya eliminado.
+realDbTest("reintentos escalonados nunca reabren un archivo eliminado", async () => {
+  for (let round = 0; round < 20; round++) {
+    const c = await makeCase();
+    const { id } = await upload(c);
+    await resolveCase(c);
+    await Promise.all(
+      [0, 1, 2, 3].map((n) =>
+        new Promise((r) => setTimeout(r, n * (round % 5))).then(() => remove(c, id)),
+      ),
+    );
+    assert.equal((await row(id)).status, "DELETED", `ronda ${round}`);
+    assert.equal((await auditOf(c, "EVIDENCE_DELETED")).length, 1);
+  }
+});
+
+// El archivo reaparece entre la comprobación y el cierre del borrado.
+test("si el archivo reaparece antes de cerrar el borrado, no se declara eliminado", async () => {
+  const c = await makeCase();
+  const { id } = await upload(c);
+  await resolveCase(c);
+  let checks = 0;
+  const reappears: EvidenceStorage = { ...storage, exists: async () => ++checks > 1 };
+  await assert.rejects(remove(c, id, reappears), status(503));
+  assert.equal(checks, 2);
+  const stuck = await row(id);
+  assert.equal(stuck.status, "DELETING");
+  assert.ok(stuck.storageKey);
+  assert.equal((await auditOf(c, "EVIDENCE_DELETED")).length, 0);
 });

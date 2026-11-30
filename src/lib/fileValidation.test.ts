@@ -3,6 +3,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import sharp from "sharp";
+import { createCipheriv } from "node:crypto";
 import {
   detectFileType,
   FileValidationError,
@@ -11,6 +12,7 @@ import {
 } from "./fileValidation";
 import { EVIDENCE_MAX_FILE_BYTES, EVIDENCE_TYPES, IMAGE_TYPES } from "./fileRules";
 import { parseImageFormFile } from "./imageUpload";
+import { parsePropertyPhotos } from "./services/propertyImages";
 import { secureFileResponse } from "./secureFileResponse";
 import { sampleImage, samplePdf } from "./testFiles";
 
@@ -115,6 +117,79 @@ test("rechaza PDF con contenido activo, también si el nombre va escapado", asyn
   }
 });
 
+const PDF_RULES = { allowed: ["application/pdf"] as const, maxBytes: EVIDENCE_MAX_FILE_BYTES };
+
+// PDF con un flujo comprimido simulado: bytes pseudoaleatorios reproducibles.
+function pdfWithStream(content: Buffer): Uint8Array {
+  return new Uint8Array(
+    Buffer.concat([
+      Buffer.from("%PDF-1.4\n1 0 obj\n<< /Filter /FlateDecode >>\nstream\n"),
+      content,
+      Buffer.from("\nendstream\nendobj\n%%EOF\n"),
+    ]),
+  );
+}
+function noise(size: number, seed: number): Buffer {
+  const key = Buffer.alloc(32, seed % 251);
+  const iv = Buffer.alloc(16);
+  iv.writeUInt32BE(seed);
+  return createCipheriv("aes-256-ctr", key, iv).update(Buffer.alloc(size));
+}
+const checkPdf = (bytes: Uint8Array) =>
+  validateAndProcessFile(
+    { bytes, fileName: "a.pdf", declaredType: "application/pdf" },
+    PDF_RULES,
+  );
+
+test("no rechaza PDF legítimos por su contenido binario", async () => {
+  // 200 archivos de 256KB y 30 de 9MB: antes se rechazaba cerca del 40% de
+  // los grandes.
+  for (let i = 0; i < 200; i++) await checkPdf(pdfWithStream(noise(256 * 1024, i)));
+  for (let i = 0; i < 30; i++) await checkPdf(pdfWithStream(noise(9 * 1024 * 1024, 1000 + i)));
+});
+
+test("las secuencias cortas sueltas en contenido binario no bastan", async () => {
+  for (const sample of [
+    "/JS\x00\x91\x02\x03",
+    "/JS(\x8f\x01\x02\x03",
+    "/JS<\x01\x02",
+    "/JS\x9c\x11",
+    "x/XFA\x9b\x00",
+    "/XFA(\x01",
+    "/J#53\x88",
+  ]) {
+    await assert.doesNotReject(checkPdf(pdfWithStream(Buffer.from(sample, "latin1"))), sample);
+  }
+});
+
+test("sigue rechazando cada forma válida de declarar contenido activo", async () => {
+  for (const body of [
+    "/JS (app.alert(1))",
+    "/JS(x)",
+    "/JS ()",
+    "/JS (\\141pp)",
+    "/JS <feff0061>",
+    "/JS 12 0 R",
+    "/JS\r\n% comentario\r\n(app.alert(1))",
+    "/JS (\xfe\xff\x00a)",
+    "/JS (\xef\xbb\xbfalert)",
+    "/J#53 (alert)",
+    "/XFA 3 0 R",
+    "/XFA [(preamble) 4 0 R]",
+    "/XFA[ 4 0 R ]",
+    "/JavaScript",
+    "/Java#53cript",
+    "/Launch",
+    "/EmbeddedFile",
+    "/EmbeddedFiles 2 0 R",
+    "/RichMedia",
+  ]) {
+    await assert.rejects(checkPdf(samplePdf(body)), /activos/, body);
+  }
+  // También dentro de contenido binario si el nombre es largo.
+  await assert.rejects(checkPdf(pdfWithStream(Buffer.from("\x00/JavaScript\x00"))), /activos/);
+});
+
 test("rechaza un PDF truncado", async () => {
   await assert.rejects(run(text("%PDF-1.4\n1 0 obj"), "a.pdf", "application/pdf"), /incompleto/);
 });
@@ -155,6 +230,53 @@ test("los comprobantes solo admiten JPEG, PNG o WebP", async () => {
     await assert.rejects(parseImageFormFile(file), Error, file.name);
   }
   assert.equal(await parseImageFormFile(null), null);
+});
+
+// ---------- Compatibilidad de fotos y QR ----------
+
+const asFile = (bytes: Uint8Array<ArrayBuffer>, name: string, type: string) =>
+  new File([bytes], name, { type });
+const qr = (file: File) => parseImageFormFile(file, { compatible: true, acceptGif: true });
+
+test("fotos y QR aceptan imágenes mal nombradas; decide el contenido", async () => {
+  const png = await sampleImage("png");
+  for (const [name, type] of [
+    ["foto.jpg", "image/jpeg"],
+    ["foto.jfif", "image/jpeg"],
+    ["sin-extension", "image/png"],
+  ]) {
+    const [photo] = await parsePropertyPhotos([asFile(png, name, type)]);
+    assert.equal(photo.mimeType, "image/png", name);
+    assert.equal((await qr(asFile(png, name, type)))?.mimeType, "image/png", name);
+    // El comprobante de pago sigue siendo estricto.
+    await assert.rejects(parseImageFormFile(asFile(png, name, type)), FileValidationError, name);
+  }
+});
+
+test("el QR sigue admitiendo GIF, convertido a PNG", async () => {
+  const gif = await sampleImage("gif");
+  const result = await qr(asFile(gif, "qr.gif", "image/gif"));
+  assert.equal(result?.mimeType, "image/png");
+  assert.equal(detectFileType(result!.data), "image/png");
+  await assert.rejects(parseImageFormFile(asFile(gif, "c.gif", "image/gif")), Error);
+  await assert.rejects(parsePropertyPhotos([asFile(gif, "f.gif", "image/gif")]), Error);
+});
+
+test("la compatibilidad no admite contenido peligroso ni ajeno a imágenes", async () => {
+  const svg = new Uint8Array(Buffer.from("<svg onload=alert(1)>"));
+  const gifLike = new Uint8Array(Buffer.from("GIF89a<script>alert(1)</script>"));
+  const png = await sampleImage("png");
+  for (const file of [
+    asFile(svg, "qr.svg", "image/svg+xml"),
+    asFile(svg, "qr.png", "image/png"),
+    asFile(gifLike, "qr.gif", "image/gif"),
+    asFile(new Uint8Array(samplePdf()), "qr.png", "image/png"),
+    asFile(png, "x.png", "text/html"),
+    asFile(png, "x.png", ""),
+  ]) {
+    await assert.rejects(qr(file), Error, `${file.name} ${file.type}`);
+    await assert.rejects(parsePropertyPhotos([file]), Error, `${file.name} ${file.type}`);
+  }
 });
 
 // ---------- Entrega ----------

@@ -1,14 +1,15 @@
 // Datos de ejemplo para desarrollo y demo. Ejecutar con: npm run db:seed
 // Es idempotente: borra y recrea los datos de ejemplo cada vez.
 import "dotenv/config";
-import { PrismaPg } from "@prisma/adapter-pg";
-import { PrismaClient } from "../src/generated/prisma/client";
+import type { PrismaClient } from "../src/generated/prisma/client";
 import { hashPassword } from "../src/lib/password";
-import { generateRandomPassword, isLocalDatabaseUrl } from "../src/lib/secrets";
+import { generateRandomPassword } from "../src/lib/secrets";
+import { describeTarget, DatabaseTargetError, isLocalDatabaseUrl } from "../src/lib/dbTarget";
+import { LocalInstanceError } from "../src/lib/localInstance";
+import { checkTarget, openLocalWriteDatabase } from "../src/lib/scriptDatabase";
 
-const prisma = new PrismaClient({
-  adapter: new PrismaPg({ connectionString: process.env.DATABASE_URL! }),
-});
+// Se abre en main(), y solo si se demuestra que es una base local aislada.
+let prisma: PrismaClient;
 
 // Solo bases locales: este script borra todos los usuarios.
 if (
@@ -30,6 +31,9 @@ const seedPassword = process.env.SEED_PASSWORD || generateRandomPassword();
 
 async function main() {
   const hoursAgo = (h: number) => new Date(Date.now() - h * 60 * 60 * 1000);
+
+  console.log(`Destino: ${describeTarget(checkTarget(process.env.DATABASE_URL))}`);
+  prisma = await openLocalWriteDatabase(process.env.DATABASE_URL);
 
   console.log("Borrando datos previos...");
   await prisma.analyticsEvent.deleteMany();
@@ -572,6 +576,7 @@ async function main() {
   }
 
   console.log("\nListo. Cuentas demo:");
+  console.log('  Para entrar como agente o comprador demo, define DEMO_MODE="on" en tu .env local.');
   console.log(
     process.env.SEED_PASSWORD
       ? "  Contraseña: la indicada en SEED_PASSWORD."
@@ -588,9 +593,11 @@ async function main() {
 
 main()
   .catch((e) => {
-    console.error(e);
+    console.error(
+      e instanceof LocalInstanceError || e instanceof DatabaseTargetError ? e.message : e,
+    );
     process.exit(1);
   })
   .finally(async () => {
-    await prisma.$disconnect();
+    await prisma?.$disconnect();
   });

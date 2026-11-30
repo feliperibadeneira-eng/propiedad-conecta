@@ -1,19 +1,30 @@
-// Asegura las cuentas demo de una base de datos. Ver DEPLOY.md antes de usarlo.
+// Asegura las cuentas demo y recupera el acceso administrativo. Ver DEPLOY.md
+// antes de usarlo. La URL de la base se toma de DATABASE_URL: no la escribas en
+// la línea de comandos (quedaría en el historial de la terminal).
 //
-// Sin --apply solo lee y muestra el estado. Para escribir exige --apply y
-// --confirm-host=<host de DATABASE_URL>, para no actuar sobre otra base por
-// descuido.
+// Sin --apply solo lee y muestra el estado, en una transacción de solo
+// lectura. Para escribir exige --apply,
+// --confirm-target=<usuario@host:puerto/base> y una instancia local aislada
+// demostrada: una base remota, o un túnel en localhost, se rechazan.
 //
 //   npx tsx prisma/secure-demo-accounts.ts
 //   npx tsx prisma/secure-demo-accounts.ts create-admin "Nombre" correo@real.com \
-//     --apply --confirm-host=<host>
+//     --apply --confirm-target=<destino>
+//     (solo si nadie puede entrar: --lost-access=uno@real.com,otro@real.com)
 //   npx tsx prisma/secure-demo-accounts.ts secure --verified-admin=correo@real.com \
-//     --apply --confirm-host=<host>
+//     --apply --confirm-target=<destino>
 import "dotenv/config";
 import { createInterface } from "readline";
 import { Writable } from "stream";
-import { PrismaPg } from "@prisma/adapter-pg";
-import { PrismaClient } from "../src/generated/prisma/client";
+import { DatabaseTargetError, describeTarget } from "../src/lib/dbTarget";
+import { LocalInstanceError } from "../src/lib/localInstance";
+import {
+  checkTarget,
+  openLocalWriteDatabase,
+  parseScriptArgs,
+  readOnly,
+  ScriptError,
+} from "../src/lib/scriptDatabase";
 import {
   createReplacementAdmin,
   DemoSecurityError,
@@ -21,10 +32,7 @@ import {
   secureDemoAccounts,
 } from "../src/lib/services/demoSecurity";
 
-function option(name: string): string | undefined {
-  const prefix = `--${name}=`;
-  return process.argv.find((a) => a.startsWith(prefix))?.slice(prefix.length);
-}
+const VALUE_OPTIONS = ["confirm-target", "verified-admin", "lost-access"];
 
 // La contraseña se teclea sin eco y nunca se pasa como argumento (quedaría en
 // el historial de la terminal).
@@ -51,21 +59,28 @@ function askHidden(question: string): Promise<string> {
 }
 
 async function main() {
-  const url = process.env.DATABASE_URL;
-  if (!url) throw new DemoSecurityError("Falta DATABASE_URL.");
-  const host = new URL(url).hostname;
-  const args = process.argv.slice(2).filter((a) => !a.startsWith("--"));
-  const command = args[0] ?? "inspect";
-  const apply = process.argv.includes("--apply");
+  const { positional, options, apply } = parseScriptArgs(process.argv.slice(2), VALUE_OPTIONS);
+  const command = positional[0] ?? "inspect";
+  const expected = { inspect: 1, "create-admin": 3, secure: 1 }[command];
+  if (!expected) throw new DemoSecurityError(`Comando desconocido: ${command}`);
+  if (positional.length > expected) throw new DemoSecurityError("Sobran argumentos.");
 
-  if (!["inspect", "create-admin", "secure"].includes(command)) {
-    throw new DemoSecurityError(`Comando desconocido: ${command}`);
+  // El destino se valida entero antes de abrir ninguna conexión.
+  const url = process.env.DATABASE_URL;
+  const target = checkTarget(url);
+  const destination = describeTarget(target);
+  console.log(`Destino: ${destination}  (sslmode: ${target.sslmode ?? "sin definir"})`);
+
+  const writes = command !== "inspect" && apply;
+  if (writes && options.get("confirm-target") !== destination) {
+    throw new DemoSecurityError(`Confirma el destino con --confirm-target=${destination}`);
   }
 
-  const db = new PrismaClient({ adapter: new PrismaPg({ connectionString: url }) });
+  // Para escribir hay que demostrar que es una base local aislada; para mirar
+  // basta una transacción de solo lectura.
+  const db = writes ? await openLocalWriteDatabase(url) : null;
   try {
-    console.log(`Base de datos: ${host}`);
-    const state = await inspectDemoAccounts(db);
+    const state = db ? await inspectDemoAccounts(db) : await readOnly(url, inspectDemoAccounts);
     console.log(`Cuentas demo: ${state.demoAccounts.length}`);
     for (const u of state.demoAccounts) {
       console.log(
@@ -75,26 +90,30 @@ async function main() {
     console.log(
       `Administradores: ${state.totalAdmins} (reales: ${state.realAdmins.length}, reales activos: ${state.activeRealAdmins.length})`,
     );
+    for (const a of state.realAdmins) {
+      console.log(`  ${a.email}  ${a.active ? "ACTIVO" : "desactivado"}`);
+    }
 
     if (command === "inspect") return;
-    if (!apply) {
+    if (!db) {
       console.log("\nSimulación: no se cambió nada. Repite con --apply para ejecutar.");
       return;
     }
-    if (option("confirm-host") !== host) {
-      throw new DemoSecurityError(`Confirma el destino con --confirm-host=${host}`);
-    }
 
     if (command === "create-admin") {
-      const [, name, email] = args;
-      const created = await createReplacementAdmin(db, { name: name ?? "", email: email ?? "" });
+      const [, name, email] = positional;
+      const created = await createReplacementAdmin(db, {
+        name: name ?? "",
+        email: email ?? "",
+        lostAccessEmails: options.get("lost-access")?.split(","),
+      });
       console.log(`\nAdministrador creado: ${created.email}`);
       console.log(`Contraseña (se muestra una sola vez): ${created.password}`);
       console.log("Comprueba que puedes entrar en /login antes de ejecutar 'secure'.");
       return;
     }
 
-    const email = option("verified-admin");
+    const email = options.get("verified-admin");
     if (!email) throw new DemoSecurityError("Falta --verified-admin=<correo>.");
     const password = await askHidden(`Contraseña de ${email}: `);
     const { secured } = await secureDemoAccounts(db, {
@@ -107,11 +126,12 @@ async function main() {
         : "\nNo había cuentas pendientes de asegurar.",
     );
   } finally {
-    await db.$disconnect();
+    await db?.$disconnect();
   }
 }
 
 main().catch((e) => {
-  console.error(e instanceof DemoSecurityError ? e.message : e);
+  const expected = [DemoSecurityError, DatabaseTargetError, LocalInstanceError, ScriptError];
+  console.error(expected.some((type) => e instanceof type) ? e.message : e);
   process.exit(1);
 });

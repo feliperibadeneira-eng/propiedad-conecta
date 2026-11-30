@@ -3,20 +3,26 @@
 // contra una base aislada. Nada de esto se ejecuta solo.
 import type { PrismaClient, Prisma } from "../../generated/prisma/client";
 import { hashPassword, verifyPassword } from "../password";
-import { DEMO_EMAIL_DOMAIN, isDemoEmail } from "../demoMode";
+import { DEMO_EMAIL_DOMAINS, isDemoEmail } from "../demoMode";
 import { generateRandomPassword } from "../secrets";
 
 export class DemoSecurityError extends Error {}
 
 const SECURED_ACTION = "DEMO_ACCOUNT_SECURED";
 
-const demoWhere = {
-  email: { endsWith: DEMO_EMAIL_DOMAIN, mode: "insensitive" as const },
+type Client = PrismaClient | Prisma.TransactionClient;
+
+// La consulta solo preselecciona; decide isDemoEmail, la misma regla que usan
+// el inicio de sesión y el panel.
+const demoCandidates = {
+  OR: DEMO_EMAIL_DOMAINS.map((domain) => ({
+    email: { contains: domain, mode: "insensitive" as const },
+  })),
 };
 
-export async function inspectDemoAccounts(db: PrismaClient) {
-  const demoAccounts = await db.user.findMany({
-    where: demoWhere,
+async function findDemoAccounts(db: Client) {
+  const users = await db.user.findMany({
+    where: demoCandidates,
     select: {
       id: true,
       email: true,
@@ -26,6 +32,16 @@ export async function inspectDemoAccounts(db: PrismaClient) {
     },
     orderBy: { email: "asc" },
   });
+  return users.filter((u) => isDemoEmail(u.email));
+}
+
+// Bloquea las filas de administradores hasta el final de la transacción.
+async function lockAdmins(tx: Prisma.TransactionClient) {
+  await tx.$queryRaw`SELECT id FROM "User" WHERE role = 'ADMIN' ORDER BY id FOR UPDATE`;
+}
+
+export async function inspectDemoAccounts(db: Client) {
+  const demoAccounts = await findDemoAccounts(db);
   const admins = await db.user.findMany({
     where: { role: "ADMIN" },
     select: { email: true, active: true },
@@ -42,7 +58,7 @@ export async function inspectDemoAccounts(db: PrismaClient) {
 // "Acceso verificado" = las mismas credenciales que /login aceptaría, no la
 // mera existencia de otra fila con rol ADMIN.
 async function assertVerifiedAdmin(
-  db: PrismaClient | Prisma.TransactionClient,
+  db: Client,
   email: string,
   password: string,
 ) {
@@ -75,7 +91,7 @@ export async function secureDemoAccounts(
 
   // bcrypt es lento a propósito: los hashes se calculan antes de abrir la
   // transacción.
-  const candidates = await db.user.findMany({ where: demoWhere, select: { id: true } });
+  const candidates = await findDemoAccounts(db);
   const hashes = new Map<string, string>();
   for (const { id } of candidates) {
     hashes.set(id, await hashPassword(generateRandomPassword()));
@@ -85,7 +101,7 @@ export async function secureDemoAccounts(
     async (tx) => {
       // Bloquea las filas de administradores: nadie puede desactivar al
       // administrador verificado mientras esto corre.
-      await tx.$queryRaw`SELECT id FROM "User" WHERE role = 'ADMIN' ORDER BY id FOR UPDATE`;
+      await lockAdmins(tx);
       const admin = await assertVerifiedAdmin(
         tx,
         params.verifiedAdminEmail,
@@ -117,10 +133,11 @@ export async function secureDemoAccounts(
         secured.push(user.email);
       }
 
-      const remaining = await tx.user.count({
-        where: { role: "ADMIN", active: true, NOT: demoWhere },
+      const activeAdmins = await tx.user.findMany({
+        where: { role: "ADMIN", active: true },
+        select: { email: true },
       });
-      if (remaining < 1) {
+      if (!activeAdmins.some((a) => !isDemoEmail(a.email))) {
         throw new DemoSecurityError("La operación dejaría el sistema sin administrador real.");
       }
       return { secured };
@@ -129,34 +146,61 @@ export async function secureDemoAccounts(
   );
 }
 
-// Solo para el caso en que TODOS los administradores son cuentas demo:
-// create-first-admin.ts se niega ahí (a propósito, y no se modifica). No toca
-// ninguna cuenta existente. Con cualquier administrador real, se niega.
+// Recuperación del acceso administrativo. Crea SIEMPRE una cuenta nueva:
+// nunca asciende, reactiva ni cambia la contraseña de una existente, y nunca
+// admite un correo demo. create-first-admin.ts sigue siendo la vía cuando no
+// hay ningún administrador.
+//
+// Procede sin más si no queda ningún administrador real activo (todos son demo,
+// o los reales están desactivados). Si los hay pero nadie puede entrar con
+// ellos, quien ejecuta debe declararlo listando exactamente todas esas
+// cuentas; queda registrado en la auditoría.
 export async function createReplacementAdmin(
   db: PrismaClient,
-  params: { name: string; email: string },
+  params: { name: string; email: string; lostAccessEmails?: string[] },
 ) {
   const email = params.email.trim().toLowerCase();
   const name = params.name.trim();
   if (!name || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email) || isDemoEmail(email)) {
-    throw new DemoSecurityError("Indica un nombre y un correo real (no del dominio demo).");
+    throw new DemoSecurityError("Indica un nombre y un correo real (no de un dominio demo).");
   }
+  const declared = new Set(
+    (params.lostAccessEmails ?? []).map((e) => e.trim().toLowerCase()).filter(Boolean),
+  );
   const password = generateRandomPassword();
   const passwordHash = await hashPassword(password);
 
   await db.$transaction(async (tx) => {
-    // Serializa ejecuciones simultáneas de este mismo procedimiento.
+    // Serializa ejecuciones simultáneas de este procedimiento y los cambios de
+    // administradores desde el panel.
     await tx.$executeRaw`SELECT pg_advisory_xact_lock(724001)`;
-    const admins = await tx.user.findMany({ where: { role: "ADMIN" }, select: { email: true } });
+    await lockAdmins(tx);
+    const admins = await tx.user.findMany({
+      where: { role: "ADMIN" },
+      select: { email: true, active: true },
+    });
     if (admins.length === 0) {
       throw new DemoSecurityError("No hay administradores: usa prisma/create-first-admin.ts.");
     }
-    if (admins.some((a) => !isDemoEmail(a.email))) {
+    const activeReal = admins
+      .filter((a) => a.active && !isDemoEmail(a.email))
+      .map((a) => a.email.trim().toLowerCase());
+    if (activeReal.length > 0 && declared.size === 0) {
       throw new DemoSecurityError(
-        "Ya existe un administrador real. Este paso solo aplica cuando todos son cuentas demo.",
+        "Hay administradores reales activos. Solo si nadie puede entrar con ninguno, decláralo con --lost-access listándolos todos.",
       );
     }
-    if (await tx.user.findUnique({ where: { email }, select: { id: true } })) {
+    if (declared.size !== activeReal.length || !activeReal.every((e) => declared.has(e))) {
+      throw new DemoSecurityError(
+        "--lost-access debe coincidir exactamente con todos los administradores reales activos.",
+      );
+    }
+    if (
+      await tx.user.findFirst({
+        where: { email: { equals: email, mode: "insensitive" } },
+        select: { id: true },
+      })
+    ) {
       throw new DemoSecurityError("Ya existe una cuenta con ese correo; no se modificó.");
     }
     const created = await tx.user.create({
@@ -168,6 +212,7 @@ export async function createReplacementAdmin(
         action: "REPLACEMENT_ADMIN_CREATED",
         entityType: "User",
         entityId: created.id,
+        metadata: { declaredLostAccess: [...declared] },
       },
     });
   });

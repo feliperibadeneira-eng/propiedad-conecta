@@ -4,8 +4,14 @@
 
 - La aplicación usa la interfaz `EvidenceStorage` (`src/lib/storage/index.ts`).
 - Solo existe un adaptador de disco para desarrollo y pruebas.
-- En producción y en Vercel **no hay almacenamiento**: la carga, la descarga y
-  el borrado responden que no está configurado. No hay alternativa temporal.
+- Se usa únicamente en un entorno local demostrado (`NODE_ENV` de desarrollo o
+  de pruebas, fuera de Vercel y con base de datos local). En cualquier otro,
+  **no hay almacenamiento**: la carga, la descarga y el borrado responden que no
+  está configurado. No hay alternativa temporal.
+- Límites: 10 MB por archivo, 5 archivos por solicitud y 25 MB por caso (todas
+  las solicitudes del mismo lead).
+- Una carga tiene 15 minutos para guardarse y publicarse. Pasada una hora sin
+  terminar, un administrador puede eliminarla.
 
 ## Qué falta revisar antes de elegir
 
@@ -42,6 +48,9 @@ Fuentes: [SDK](https://vercel.com/docs/vercel-blob/using-blob-sdk),
    archivo no está; ante un error debe lanzar. Con caché de red, comprobar
    contra el origen.
 4. Nunca sobrescribir una clave existente.
+   `put` debe tener un tiempo máximo muy inferior a una hora y, si falla, no
+   completarse más tarde: de lo contrario podría aparecer un archivo después de
+   comprobar que no existía.
 5. **Subida directa desde el navegador:** Vercel limita el cuerpo de una función
    a 4,5 MB y el máximo por archivo es de 10 MB. La ruta actual
    (`POST /api/evidencias`) recibe el archivo completo y por eso solo sirve en

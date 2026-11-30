@@ -1,19 +1,24 @@
 // Reglas del modo demo, sin dependencias de servidor ni de base de datos.
+import { isLocalEnvironment } from "./environment";
 
-export const DEMO_EMAIL_DOMAIN = "@propiedadconecta.test";
+// El dominio actual y el que usó el proyecto antes de cambiar de nombre: pueden
+// quedar cuentas de cualquiera de los dos.
+export const DEMO_EMAIL_DOMAINS = ["propiedadconecta.test", "propertymatch.test"] as const;
 
 type Env = Record<string, string | undefined>;
 
-// Solo en desarrollo local. Ningún valor de configuración puede habilitarlo
-// en producción ni en Vercel; DEMO_MODE=off permite apagarlo también en local.
+// Apagado salvo que se pida con DEMO_MODE="on", y aun así solo en un entorno
+// local demostrado. Ningún valor lo habilita en producción ni en Vercel.
 export function isDemoModeEnabled(env: Env = process.env): boolean {
-  if (env.NODE_ENV === "production") return false;
-  if (env.VERCEL_ENV === "production" || env.VERCEL_ENV === "preview") return false;
-  return env.DEMO_MODE !== "off";
+  return env.DEMO_MODE === "on" && isLocalEnvironment(env);
 }
 
+// Incluye subdominios y el punto final, que identifican el mismo dominio.
 export function isDemoEmail(email: string): boolean {
-  return email.trim().toLowerCase().endsWith(DEMO_EMAIL_DOMAIN);
+  const at = email.lastIndexOf("@");
+  if (at < 0) return false;
+  const domain = email.slice(at + 1).trim().toLowerCase().replace(/\.+$/, "");
+  return DEMO_EMAIL_DOMAINS.some((d) => domain === d || domain.endsWith(`.${d}`));
 }
 
 // Una cuenta demo administradora NO se bloquea desde el código: si fuera el

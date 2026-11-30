@@ -33,6 +33,40 @@ Estas son **todas** las que el código realmente lee (verificado con
 scaffold de Stripe). No hace falta configurarlas; se dejan documentadas acá
 para que no generen confusión si las ves en `.env.example`.
 
+### Variables solo para desarrollo local
+
+No las cargues en Vercel ni en ningún servidor.
+
+| Variable | ¿Para qué sirve? | Valor por defecto |
+|---|---|---|
+| `DEMO_MODE` | Con `on` habilita `/demo` y el ingreso de las cuentas demo de comprador y agente. | Apagado. |
+| `SEED_PASSWORD` | Contraseña (12 caracteres o más) para las cuentas que crea `npm run db:seed`. | Se genera una y se muestra una sola vez. |
+| `EVIDENCE_LOCAL_DIR` | Carpeta del almacenamiento local de evidencias. | `.data/` |
+
+La demo y el almacenamiento local exigen además un entorno local demostrado:
+`NODE_ENV` de desarrollo o de pruebas, sin las variables `VERCEL` ni
+`VERCEL_ENV` (las define la plataforma) y con `DATABASE_URL` apuntando a
+`localhost`, `127.0.0.1` o `[::1]`. En cualquier otro caso quedan apagados.
+
+## Usar la base de producción sin dejar la URL en el historial
+
+Sirve para aplicar migraciones y para consultar el estado de las cuentas. Los
+scripts que crean o modifican cuentas **no escriben en bases remotas** (ver
+«Dónde pueden escribir los scripts»).
+
+La URL contiene la contraseña. No la escribas delante de un comando. Cárgala en
+la terminal con una lectura oculta (pégala y pulsa Enter):
+
+```bash
+read -rs DATABASE_URL && export DATABASE_URL
+```
+
+Ejecuta los comandos que necesites y, al terminar, quítala:
+
+```bash
+unset DATABASE_URL
+```
+
 ## Base de datos
 
 ### 1. Conectar Postgres de producción
@@ -56,8 +90,10 @@ vez necesitás aplicarlas manualmente (por ejemplo antes de crear el primer
 admin), el comando es:
 
 ```bash
-DATABASE_URL="<la de producción>" npx prisma migrate deploy
+npx prisma migrate deploy
 ```
+
+(con `DATABASE_URL` cargada como se explica arriba).
 
 `prisma migrate deploy` **nunca borra datos** — solo aplica los cambios de
 esquema pendientes, uno por uno, sin tocar filas existentes.
@@ -72,15 +108,42 @@ producción borraría cuentas reales de compradores, agentes y admin. Para
 producción existe un mecanismo separado y no destructivo (ver siguiente
 sección).
 
+## Dónde pueden escribir los scripts
+
+`create-first-admin.ts`, `secure-demo-accounts.ts` y el seed solo escriben en
+una instancia **local y aislada**, y lo comprueban en cada conexión: no basta con
+que la URL diga `localhost`. El proceso de este equipo que atiende la conexión
+debe ser el propio servidor de base de datos:
+
+- un PostgreSQL instalado en el equipo, o
+- el de `prisma dev --detach` (el que inicia `npm run db:start`).
+
+Se rechazan las bases remotas, los túneles y proxies (SSH, `port-forward`,
+proxy de la nube), los contenedores, las réplicas y las instancias con
+replicación o servidores externos. Hace falta la herramienta `lsof` (incluida en
+macOS). Las pruebas automáticas aplican la misma regla. No hay ninguna variable
+ni opción para saltársela.
+
+**Consecuencia:** hoy no existe una forma admitida de crear el primer
+administrador ni de asegurar las cuentas demo **en producción** con estos
+scripts. Ese procedimiento está pendiente de definirse y autorizarse. Solo la
+consulta de estado, de solo lectura, funciona contra una base remota.
+
 ## Primer administrador
 
-Producción arranca sin ningún usuario. Para crear la primera cuenta admin
-existe `prisma/create-first-admin.ts` — un script aparte de `seed.ts`,
-pensado específicamente para no borrar nada:
+Una base nueva arranca sin ningún usuario. Para crear la primera cuenta admin
+en una instancia local existe `prisma/create-first-admin.ts` — un script aparte
+de `seed.ts`, pensado específicamente para no borrar nada. Sin `--apply` solo
+comprueba y muestra el destino:
 
 ```bash
-DATABASE_URL="<la de producción>" npx tsx prisma/create-first-admin.ts \
-  "Tu nombre" "tu@email.com"
+npx tsx prisma/create-first-admin.ts "Tu nombre" "tu@email.com"
+```
+
+Para crear la cuenta, repite con el destino que mostró:
+
+```bash
+npx tsx prisma/create-first-admin.ts "Tu nombre" "tu@email.com" --apply --confirm-target=<destino>
 ```
 
 Te va a mostrar una contraseña generada al azar, **una sola vez** —
@@ -98,27 +161,48 @@ guardala y entrá con esa cuenta en `/login`. Es seguro en cuanto a que:
 ## Cuentas demo existentes
 
 Versiones anteriores del repositorio publicaban una contraseña común para las
-cuentas `@propiedadconecta.test`. Considérala **comprometida**: quitarla del
-código no cambia las cuentas que ya existan en una base de datos.
+cuentas de los dominios `@propiedadconecta.test` y `@propertymatch.test`.
+Considérala **comprometida**: quitarla del código no cambia las cuentas que ya
+existan en una base de datos.
 
-Al desplegar el código actual, las cuentas demo de comprador y agente dejan de
-poder ingresar en producción. Una cuenta demo **administradora no se bloquea
-sola**, para no dejarte sin acceso: hay que asegurarla con este procedimiento.
-Cada paso escribe en la base de datos solo con `--apply`.
+Al desplegar el código actual, las cuentas demo de comprador y agente de ambos
+dominios dejan de poder ingresar fuera de un entorno local. Una cuenta demo
+**administradora no se bloquea sola**, para no dejarte sin acceso: hay que
+asegurarla con este procedimiento.
 
-1. Revisa el estado (solo lectura):
+El script toma `DATABASE_URL` del entorno, muestra el destino como
+`usuario@host:puerto/base` y rechaza URL con parámetros que cambien ese destino.
+Solo escribe con `--apply`, con `--confirm-target` igual al destino mostrado y
+en una instancia local aislada (ver arriba). Contra una base remota, que exige
+`sslmode=require`, `verify-ca` o `verify-full`, solo funciona el paso 1. Los
+pasos 2 y 4 en producción están pendientes de un procedimiento autorizado.
+Mientras tanto, un administrador real puede desactivar cuentas demo desde el
+panel: eso borra sus sesiones, pero no cambia su contraseña.
+
+1. Revisa el estado (solo lectura) y copia el destino:
 
    ```bash
-   DATABASE_URL="<la base>" npx tsx prisma/secure-demo-accounts.ts
+   npx tsx prisma/secure-demo-accounts.ts
    ```
 
-2. Si **no hay ningún administrador real** (todos son del dominio demo), crea
-   uno. La contraseña se muestra una sola vez:
+2. Si **no puedes entrar con ningún administrador real**, crea uno. La
+   contraseña se muestra una sola vez. Siempre crea una cuenta nueva: no
+   modifica, reactiva ni asciende ninguna existente.
+
+   Cuando no hay ninguno activo (todos son demo o los reales están
+   desactivados):
 
    ```bash
-   DATABASE_URL="<la base>" npx tsx prisma/secure-demo-accounts.ts \
-     create-admin "Tu nombre" tu@correo.com --apply --confirm-host=<host>
+   npx tsx prisma/secure-demo-accounts.ts create-admin "Tu nombre" tu@correo.com --apply --confirm-target=<destino>
    ```
+
+   Si hay administradores reales activos pero nadie puede entrar con ninguno
+   (por ejemplo, porque se olvidaron las credenciales), añade la opción
+   `--lost-access` con **todos** sus
+   correos separados por comas. Queda registrado en la auditoría. Después,
+   desactiva desde el panel las cuentas que ya no se usen.
+
+   Si no hay ningún administrador, usa `prisma/create-first-admin.ts`.
 
 3. **Entra en `/login`** con tu administrador real y comprueba que funciona.
 
@@ -128,8 +212,7 @@ Cada paso escribe en la base de datos solo con `--apply`.
    sesiones, todo en una transacción:
 
    ```bash
-   DATABASE_URL="<la base>" npx tsx prisma/secure-demo-accounts.ts \
-     secure --verified-admin=tu@correo.com --apply --confirm-host=<host>
+   npx tsx prisma/secure-demo-accounts.ts secure --verified-admin=tu@correo.com --apply --confirm-target=<destino>
    ```
 
 5. Repite el paso 1 y revisa en la base la actividad de esas cuentas.
@@ -153,8 +236,9 @@ rol `ADMIN`: eso no demuestra que puedas entrar con ella.
 5. Si preferís aplicar las migraciones antes del primer deploy (opcional,
    ya que el build las aplica solo), podés correr `prisma migrate deploy`
    manualmente como se explicó arriba.
-6. Creá el primer admin con `create-first-admin.ts` (sección anterior),
-   apuntando a la `DATABASE_URL` de producción.
+6. El primer administrador de producción **no puede crearse todavía** con los
+   scripts del repositorio (ver «Dónde pueden escribir los scripts»). Una base
+   de producción nueva necesita antes un procedimiento autorizado.
 7. Verificá que `https://tu-proyecto.vercel.app/admin` cargue y te pida
    login (no que muestre datos ni un error 500).
 

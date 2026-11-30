@@ -15,6 +15,7 @@ import {
 import { ADMIN_NAV_LINKS } from "../nav";
 import { EvidenceList } from "@/components/EvidenceList";
 import { EvidenceDeleteForm } from "./EvidenceDeleteForm";
+import { isUploadInProgress } from "@/lib/services/evidence";
 import {
   approveRefundAction,
   rejectRefundAction,
@@ -101,7 +102,9 @@ export default async function AdminRefundsPage() {
                   <EvidenceList
                     files={r.evidenceFiles}
                     renderActions={(file) =>
-                      r.status !== "PENDING" && file.status !== "DELETED" ? (
+                      r.status !== "PENDING" &&
+                      file.status !== "DELETED" &&
+                      !isUploadInProgress(file) ? (
                         <EvidenceDeleteForm
                           evidenceId={file.id}
                           retry={file.status === "DELETING"}

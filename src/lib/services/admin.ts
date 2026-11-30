@@ -1,7 +1,7 @@
 import { prisma } from "@/lib/db";
 import { logAudit } from "@/lib/services/audit";
 import { isDemoEmail } from "@/lib/demoMode";
-import { EVIDENCE_VIEW_SELECT } from "@/lib/services/evidence";
+import { ADMIN_EVIDENCE_SELECT } from "@/lib/services/evidence";
 import { OCCUPYING_STATUSES } from "@/lib/services/constants";
 import type { RequestStatus, UserRole, OperationType } from "@/generated/prisma/enums";
 
@@ -184,7 +184,7 @@ export async function listRefundRequests() {
       requestedBy: true,
       decidedBy: true,
       audit: { include: { completedBy: true } },
-      evidenceFiles: { orderBy: { createdAt: "asc" }, select: EVIDENCE_VIEW_SELECT },
+      evidenceFiles: { orderBy: { createdAt: "asc" }, select: ADMIN_EVIDENCE_SELECT },
     },
     orderBy: { requestedAt: "desc" },
   });

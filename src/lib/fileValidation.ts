@@ -11,8 +11,25 @@ const MAX_IMAGE_PIXELS = 40_000_000;
 // Contenido activo en PDF. Es una barrera heurística: los objetos
 // comprimidos pueden ocultarlo, por eso el PDF además solo se entrega como
 // descarga y se marca como no analizado.
-const PDF_ACTIVE_CONTENT =
-  /\/(JavaScript|JS|Launch|EmbeddedFile|EmbeddedFiles|RichMedia|XFA)(?![A-Za-z0-9])/;
+//
+// Se busca en todo el archivo. Los nombres largos no aparecen por azar en
+// contenido binario; /JS y /XFA son tan cortos que sí, así que solo cuentan
+// seguidos de un valor válido para esa clave (texto, lista o referencia).
+const PDF_ACTIVE_NAMES = /\/(JavaScript|Launch|EmbeddedFiles?|RichMedia)(?![A-Za-z0-9])/;
+const PDF_BLANK = "(?:[\\x00\\t\\n\\f\\r ]|%[^\\r\\n]*[\\r\\n])*";
+const PDF_REFERENCE =
+  "(?=[\\x00\\t\\n\\f\\r %])" + PDF_BLANK + "\\d{1,10}[\\x00\\t\\n\\f\\r ]+\\d{1,5}[\\x00\\t\\n\\f\\r ]+R(?![A-Za-z0-9])";
+const PRINTABLE = "[\\t\\n\\f\\r\\x20-\\x7e]";
+const PRINTABLE_BUT_CLOSE = "[\\t\\n\\f\\r\\x20-\\x28\\x2a-\\x7e]";
+// "(" seguido de una marca de codificación o de texto legible.
+const PDF_LITERAL = `\\((?:\\xfe\\xff|\\xff\\xfe|\\xef\\xbb\\xbf|${PRINTABLE}{4}|${PRINTABLE_BUT_CLOSE}{0,3}\\))`;
+const PDF_HEX = "<(?:[0-9A-Fa-f][\\x00\\t\\n\\f\\r ]*){2}";
+const PDF_SCRIPT = new RegExp(
+  `/JS(?:${PDF_BLANK}(?:${PDF_LITERAL}|${PDF_HEX})|${PDF_REFERENCE})`,
+);
+const PDF_XFA = new RegExp(
+  `/XFA(?:${PDF_BLANK}\\[${PDF_BLANK}[(<0-9\\]]|${PDF_REFERENCE})`,
+);
 
 function startsWith(bytes: Uint8Array, signature: number[], offset = 0): boolean {
   return signature.every((b, i) => bytes[offset + i] === b);
@@ -52,12 +69,15 @@ export function sanitizeFileName(name: string): string {
 function assertSafePdf(bytes: Uint8Array) {
   const text = Buffer.from(bytes)
     .toString("latin1")
-    // Los nombres PDF admiten escapes #xx ("/J#61vaScript").
-    .replace(/#([0-9a-fA-F]{2})/g, (_, hex) => String.fromCharCode(parseInt(hex, 16)));
+    // Los nombres PDF admiten escapes #xx ("/J#61vaScript"). Solo se
+    // descodifican dentro de nombres, no en textos ni contenido binario.
+    .replace(/\/[^\x00\t\n\f\r ()<>[\]{}/%]*/g, (name) =>
+      name.replace(/#([0-9a-fA-F]{2})/g, (_, hex) => String.fromCharCode(parseInt(hex, 16))),
+    );
   if (!text.slice(-2048).includes("%%EOF")) {
     throw new FileValidationError("El PDF está incompleto o dañado.");
   }
-  if (PDF_ACTIVE_CONTENT.test(text)) {
+  if (PDF_ACTIVE_NAMES.test(text) || PDF_SCRIPT.test(text) || PDF_XFA.test(text)) {
     throw new FileValidationError(
       "El PDF contiene elementos activos (scripts, formularios dinámicos o archivos incrustados) y no se acepta.",
     );
@@ -106,9 +126,34 @@ export type ProcessedFile = {
 
 const megabytes = (bytes: number) => Math.floor(bytes / (1024 * 1024));
 
+// Los GIF no se guardan tal cual: se convierte su primer fotograma a PNG.
+export async function convertGifToPng(bytes: Uint8Array): Promise<Buffer> {
+  try {
+    return await sharp(bytes, { limitInputPixels: MAX_IMAGE_PIXELS, failOn: "error" })
+      .png({ compressionLevel: 9 })
+      .toBuffer();
+  } catch {
+    throw new FileValidationError("La imagen está dañada o es demasiado grande para procesarla.");
+  }
+}
+
+export function isGif(bytes: Uint8Array): boolean {
+  return (
+    startsWith(bytes, [0x47, 0x49, 0x46, 0x38]) &&
+    (bytes[4] === 0x37 || bytes[4] === 0x39) &&
+    bytes[5] === 0x61
+  );
+}
+
 export async function validateAndProcessFile(
   input: { bytes: Uint8Array; fileName: string; declaredType: string },
-  rules: { allowed: readonly AllowedFileType[]; maxBytes: number },
+  rules: {
+    allowed: readonly AllowedFileType[];
+    maxBytes: number;
+    // false: manda solo el contenido; se toleran una extensión o un tipo
+    // declarado que no coincidan (fotos y QR, que ya se aceptaban así).
+    matchNameAndType?: boolean;
+  },
 ): Promise<ProcessedFile> {
   const { bytes, declaredType } = input;
   const tooBig = `El archivo no puede pesar más de ${megabytes(rules.maxBytes)}MB.`;
@@ -123,10 +168,11 @@ export async function validateAndProcessFile(
   const extension = originalName.includes(".")
     ? originalName.split(".").pop()!.toLowerCase()
     : "";
-  if (!EXTENSIONS[detected].includes(extension)) {
+  const strict = rules.matchNameAndType ?? true;
+  if (strict && !EXTENSIONS[detected].includes(extension)) {
     throw new FileValidationError("La extensión del archivo no coincide con su contenido.");
   }
-  if (declaredType !== detected) {
+  if (strict && declaredType !== detected) {
     throw new FileValidationError("El tipo declarado no coincide con el contenido del archivo.");
   }
 
