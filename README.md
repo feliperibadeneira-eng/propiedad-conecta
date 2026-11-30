@@ -27,19 +27,15 @@ Abre http://localhost:3000. Copia `.env.example` a `.env` si no existe ya
 
 ### Modo demo
 
-Ve a `/demo` para entrar como comprador, agente o admin sin crear cuentas
-nuevas. Desbloquear un lead consume 1 crédito real de la cuenta del agente
-(no hay pago de por medio en este MVP — ver "Sistema de créditos" abajo),
-así que el flujo completo se puede probar de punta a punta sin ninguna
-configuración extra.
+`/demo` existe solo en desarrollo local y requiere haber ingresado como
+administrador. Permite entrar como comprador o agente de demostración sin
+contraseña. En producción y en Vercel está deshabilitado, y las cuentas demo
+no administradoras no pueden iniciar sesión.
 
-Cuentas demo (contraseña `demo1234` para las tres):
-
-| Rol | Email |
-|---|---|
-| Admin | `demo-admin@propiedadconecta.test` |
-| Agente | `demo-agente@propiedadconecta.test` (+ `agente2`..`agente5@propiedadconecta.test`), 20 créditos c/u |
-| Comprador | `demo-comprador@propiedadconecta.test` (+ `comprador2`..`comprador5@propiedadconecta.test`) |
+`npm run db:seed` crea las cuentas de ejemplo (dominio
+`@propiedadconecta.test`) y solo funciona contra una base local. La
+contraseña no está en el repositorio: define `SEED_PASSWORD` (12 caracteres o
+más) o usa la que el seed genera y muestra una sola vez.
 
 ## Variables de entorno
 

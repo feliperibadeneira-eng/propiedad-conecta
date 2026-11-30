@@ -1,4 +1,6 @@
+import { notFound } from "next/navigation";
 import { requireAdmin } from "@/lib/auth";
+import { isDemoModeEnabled } from "@/lib/demoMode";
 import { DashboardHeader } from "@/components/DashboardHeader";
 import { Card } from "@/components/ui/Card";
 import { Button } from "@/components/ui/Button";
@@ -11,6 +13,7 @@ export const metadata = { title: "Modo demo — Propiedad Conecta" };
 // quien visita no es ADMIN (sección "No quiero acceso público a /demo").
 export default async function DemoPage() {
   const user = await requireAdmin();
+  if (!isDemoModeEnabled()) notFound();
   return (
     <>
       <DashboardHeader userName={user.name} links={ADMIN_NAV_LINKS} />

@@ -2,6 +2,7 @@ import { cookies } from "next/headers";
 import { redirect } from "next/navigation";
 import { randomUUID } from "crypto";
 import { prisma } from "@/lib/db";
+import { isBlockedDemoAccount } from "@/lib/demoMode";
 import type { UserRole, PropertyType } from "@/generated/prisma/enums";
 
 export { hashPassword, verifyPassword } from "@/lib/password";
@@ -72,7 +73,12 @@ export async function getCurrentUser(): Promise<CurrentUser | null> {
       user: { include: { buyerProfile: true, agentProfile: true } },
     },
   });
-  if (!session || session.expiresAt <= new Date() || !session.user.active) {
+  if (
+    !session ||
+    session.expiresAt <= new Date() ||
+    !session.user.active ||
+    isBlockedDemoAccount(session.user)
+  ) {
     return null;
   }
   const { user } = session;

@@ -95,6 +95,48 @@ guardala y entrá con esa cuenta en `/login`. Es seguro en cuanto a que:
 - **No tiene ninguna contraseña hardcodeada** en el código — se genera al
   azar en cada ejecución y solo se muestra esa vez en la terminal.
 
+## Cuentas demo existentes
+
+Versiones anteriores del repositorio publicaban una contraseña común para las
+cuentas `@propiedadconecta.test`. Considérala **comprometida**: quitarla del
+código no cambia las cuentas que ya existan en una base de datos.
+
+Al desplegar el código actual, las cuentas demo de comprador y agente dejan de
+poder ingresar en producción. Una cuenta demo **administradora no se bloquea
+sola**, para no dejarte sin acceso: hay que asegurarla con este procedimiento.
+Cada paso escribe en la base de datos solo con `--apply`.
+
+1. Revisa el estado (solo lectura):
+
+   ```bash
+   DATABASE_URL="<la base>" npx tsx prisma/secure-demo-accounts.ts
+   ```
+
+2. Si **no hay ningún administrador real** (todos son del dominio demo), crea
+   uno. La contraseña se muestra una sola vez:
+
+   ```bash
+   DATABASE_URL="<la base>" npx tsx prisma/secure-demo-accounts.ts \
+     create-admin "Tu nombre" tu@correo.com --apply --confirm-host=<host>
+   ```
+
+3. **Entra en `/login`** con tu administrador real y comprueba que funciona.
+
+4. Asegura las cuentas demo. El script pide la contraseña de ese
+   administrador (sin mostrarla) y solo continúa si es correcta. Cambia la
+   contraseña de cada cuenta demo por una aleatoria, la desactiva y borra sus
+   sesiones, todo en una transacción:
+
+   ```bash
+   DATABASE_URL="<la base>" npx tsx prisma/secure-demo-accounts.ts \
+     secure --verified-admin=tu@correo.com --apply --confirm-host=<host>
+   ```
+
+5. Repite el paso 1 y revisa en la base la actividad de esas cuentas.
+
+No desactives administradores con SQL basándote en que exista otra fila con
+rol `ADMIN`: eso no demuestra que puedas entrar con ella.
+
 ## Vercel
 
 1. En [vercel.com](https://vercel.com/new), **Add New → Project** e

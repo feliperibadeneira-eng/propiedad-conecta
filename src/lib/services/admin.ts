@@ -1,5 +1,6 @@
 import { prisma } from "@/lib/db";
 import { logAudit } from "@/lib/services/audit";
+import { isDemoEmail } from "@/lib/demoMode";
 import { OCCUPYING_STATUSES } from "@/lib/services/constants";
 import type { RequestStatus, UserRole, OperationType } from "@/generated/prisma/enums";
 
@@ -11,17 +12,52 @@ export async function listUsers(role?: "BUYER" | "AGENT" | "ADMIN") {
   });
 }
 
+export class AdminError extends Error {}
+
+// Desactivar revoca las sesiones en la misma transacción, así reactivar la
+// cuenta no revive sesiones antiguas. Para desactivar a un administrador se
+// exige que quien lo hace sea OTRO administrador real y activo: su sesión
+// iniciada es la prueba de que queda al menos un acceso funcional.
 export async function setUserActive(
   adminUserId: string,
   userId: string,
   active: boolean,
 ) {
-  await prisma.user.update({ where: { id: userId }, data: { active } });
-  await logAudit({
-    userId: adminUserId,
-    action: active ? "USER_ACTIVATED" : "USER_BLOCKED",
-    entityType: "User",
-    entityId: userId,
+  await prisma.$transaction(async (tx) => {
+    // Orden fijo: dos administradores desactivándose a la vez se serializan.
+    await tx.$queryRaw`SELECT id FROM "User" WHERE role = 'ADMIN' ORDER BY id FOR UPDATE`;
+    const target = await tx.user.findUniqueOrThrow({
+      where: { id: userId },
+      select: { role: true },
+    });
+    if (!active && target.role === "ADMIN") {
+      const actor = await tx.user.findUnique({
+        where: { id: adminUserId },
+        select: { role: true, active: true, email: true },
+      });
+      if (
+        adminUserId === userId ||
+        !actor ||
+        actor.role !== "ADMIN" ||
+        !actor.active ||
+        isDemoEmail(actor.email)
+      ) {
+        throw new AdminError(
+          "Para desactivar a un administrador, debe hacerlo otro administrador real y activo.",
+        );
+      }
+    }
+    await tx.user.update({ where: { id: userId }, data: { active } });
+    if (!active) await tx.session.deleteMany({ where: { userId } });
+    await logAudit(
+      {
+        userId: adminUserId,
+        action: active ? "USER_ACTIVATED" : "USER_BLOCKED",
+        entityType: "User",
+        entityId: userId,
+      },
+      tx,
+    );
   });
 }
 
