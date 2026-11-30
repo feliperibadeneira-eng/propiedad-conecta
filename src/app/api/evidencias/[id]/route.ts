@@ -18,7 +18,7 @@ export async function GET(
 
   const { id } = await params;
   try {
-    const file = await openEvidenceForDownload(user, id, getEvidenceStorage());
+    const file = await openEvidenceForDownload(user, id, await getEvidenceStorage());
     return secureFileResponse(new Uint8Array(file.data), file.fileName);
   } catch (e) {
     if (e instanceof StorageNotConfiguredError) return empty(503);

@@ -53,6 +53,7 @@ export default async function PurchasedLeadsPage({
 }) {
   const user = await requireAgent();
   const { status } = await searchParams;
+  const canAttach = await isEvidenceStorageAvailable();
   const [purchases, dashboard, refundEligibleHours, unreadByLeadPurchase] = await Promise.all([
     getPurchasedLeadsForAgent(user.agentProfileId!),
     getAgentLeadDashboard(user.agentProfileId!),
@@ -212,7 +213,7 @@ export default async function PurchasedLeadsPage({
                     {canRequestRefund && (
                       <RequestRefundDialog
                         leadPurchaseId={p.id}
-                        canAttach={isEvidenceStorageAvailable()}
+                        canAttach={canAttach}
                       />
                     )}
                   </div>

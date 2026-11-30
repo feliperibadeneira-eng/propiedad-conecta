@@ -38,7 +38,7 @@ export async function POST(req: Request) {
   if (length > MAX_REQUEST_BYTES) return error("El archivo no puede pesar más de 10MB.", 413);
 
   try {
-    const storage = getEvidenceStorage();
+    const storage = await getEvidenceStorage();
     const form = await req.formData().catch(() => null);
     const file = form?.get("file");
     const refundRequestId = form?.get("refundRequestId");

@@ -2,13 +2,14 @@
 // de los argumentos y rechazo de túneles. La contraseña oculta de `secure`
 // necesita una terminal y no se prueba aquí.
 import "dotenv/config";
-import { test, after } from "node:test";
+import { test, before, after } from "node:test";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { prisma } from "../db";
 import { hashPassword } from "../password";
 import { generateRandomPassword } from "../secrets";
 import { describeTarget, parseDatabaseTarget } from "../dbTarget";
+import { requireLocalDatabase } from "../testHelpers";
 import { openTunnel } from "../testTunnel";
 
 const RUN = Date.now().toString(36);
@@ -31,6 +32,7 @@ function cli(args: string[], url = URL_, script = SECURE) {
   return { code: result.status, out: result.stdout + result.stderr };
 }
 
+before(requireLocalDatabase);
 after(async () => {
   const users = await prisma.user.findMany({ where: { email: { startsWith: `cli-${RUN}` } } });
   const ids = users.map((u) => u.id);

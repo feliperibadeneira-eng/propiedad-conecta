@@ -2,13 +2,16 @@
 // ejecuta en este equipo y está aislada, y no a otra a través de un túnel o un
 // proxy en localhost. Que la URL diga "localhost" no demuestra nada.
 //
-// La prueba se basa en el sistema operativo: se identifica el proceso local que
-// tiene el OTRO extremo de la conexión TCP y se exige que sea el propio motor
-// de base de datos que responde:
-//   - PostgreSQL: el proceso se llama "postgres" y su PID es el que informa el
-//     servidor (pg_backend_pid).
-//   - `prisma dev` (PGlite): es el proceso que Prisma tiene registrado para ese
-//     puerto y ejecuta su servidor local.
+// La prueba se basa en el sistema operativo y tiene dos pasos:
+//   1. Antes de conectar: quien escucha en ese puerto de este equipo debe ser un
+//      motor de base de datos. Un túnel o un proxy se rechazan sin que la
+//      conexión llegue a salir hacia el destino.
+//   2. Ya conectado: se identifica el proceso local que tiene el OTRO extremo de
+//      la conexión TCP y se exige que sea el propio motor que responde:
+//        - PostgreSQL: el proceso se llama "postgres" y su PID es el que informa
+//          el servidor (pg_backend_pid).
+//        - `prisma dev` (PGlite): es el proceso que Prisma tiene registrado para
+//          ese puerto y ejecuta su servidor local.
 //
 // Ante cualquier duda se niega. No existe ninguna variable de entorno que lo
 // desactive: las herramientas del sistema se llaman por ruta absoluta y la
@@ -17,7 +20,7 @@ import { execFile } from "child_process";
 import { existsSync, readdirSync, readFileSync } from "fs";
 import { userInfo } from "os";
 import { join } from "path";
-import type { ClientBase, PoolConfig } from "pg";
+import { Client, type PoolConfig } from "pg";
 import { isLocalTarget, parseDatabaseTarget } from "./dbTarget";
 
 export class LocalInstanceError extends Error {
@@ -91,6 +94,60 @@ export function findPeerProcesses(output: string, connection: Connection): Proce
   return [...found.values()];
 }
 
+// Direcciones en las que un proceso de este equipo recibiría la conexión.
+const LISTEN_ADDRESSES: Record<string, string[]> = {
+  localhost: ["127.0.0.1", "::1"],
+  "127.0.0.1": ["127.0.0.1"],
+  "::1": ["::1"],
+  "[::1]": ["::1"],
+};
+
+// Interpreta `lsof -F pcn` de sockets en escucha: procesos que podrían recibir
+// una conexión a `host:port`.
+export function findListeningProcesses(output: string, host: string, port: number): ProcessRef[] {
+  const addresses = LISTEN_ADDRESSES[host] ?? [];
+  const found = new Map<number, ProcessRef>();
+  let current: ProcessRef | undefined;
+  for (const line of output.split("\n")) {
+    const value = line.slice(1);
+    if (line.startsWith("p")) current = { pid: Number(value), command: "" };
+    else if (line.startsWith("c") && current) current.command = value;
+    else if (line.startsWith("n") && current) {
+      const end = value.match(/^(.+):(\d+)$/);
+      if (
+        end &&
+        !value.includes("->") &&
+        Number(end[2]) === port &&
+        (end[1] === "*" || addresses.includes(normalize(end[1])))
+      ) {
+        found.set(current.pid, current);
+      }
+    }
+  }
+  return [...found.values()];
+}
+
+// Todos los que escuchan deben ser un motor de base de datos: si hay otro, no se
+// sabe cuál recibiría la conexión.
+export function assessListeners(
+  listeners: ProcessRef[],
+  registeredPrismaDev: ReadonlySet<number>,
+): void {
+  if (listeners.length === 0) {
+    throw new LocalInstanceError(
+      "no se ve ningún proceso de este usuario escuchando en ese puerto (¿la base está detenida?)",
+    );
+  }
+  const other = listeners.find(
+    (p) => p.command !== "postgres" && !registeredPrismaDev.has(p.pid),
+  );
+  if (other) {
+    throw new LocalInstanceError(
+      `en ese puerto escucha el proceso "${other.command}", que no es PostgreSQL ni un servidor de \`prisma dev --detach\` registrado (¿túnel, proxy o contenedor?)`,
+    );
+  }
+}
+
 const isPglite = (facts: ServerFacts) => facts.version.includes("wasm32");
 
 // La decisión, separada de la recogida de datos.
@@ -144,7 +201,8 @@ export function assessLocalInstance(input: {
 
 // ---------- Recogida de datos del sistema ----------
 
-function systemTool(candidates: string[], args: string[]): Promise<string> {
+// `emptyStatus` es el código con el que la herramienta dice "no encontré nada".
+function systemTool(candidates: string[], args: string[], emptyStatus?: number): Promise<string> {
   const tool = candidates.find((path) => existsSync(/* turbopackIgnore: true */ path));
   if (!tool) {
     return Promise.reject(new LocalInstanceError(`falta la herramienta ${candidates[0]}`));
@@ -155,10 +213,11 @@ function systemTool(candidates: string[], args: string[]): Promise<string> {
       args,
       // Entorno propio: nada del proceso actual influye en la respuesta.
       { env: { LC_ALL: "C" } as unknown as NodeJS.ProcessEnv, timeout: 20_000 },
-      (error, stdout) =>
-        error
-          ? reject(new LocalInstanceError(`${tool} no pudo identificar el proceso`))
-          : resolve(String(stdout)),
+      (error, stdout) => {
+        if (!error) return resolve(String(stdout));
+        if (error.code === emptyStatus && !String(stdout)) return resolve("");
+        reject(new LocalInstanceError(`${tool} no pudo identificar el proceso`));
+      },
     );
   });
 }
@@ -173,14 +232,22 @@ async function isRegisteredPrismaDev(pid: number, port: number): Promise<boolean
   for (const root of roots) {
     if (!existsSync(/* turbopackIgnore: true */ root)) continue;
     for (const entry of readdirSync(/* turbopackIgnore: true */ root)) {
-      let state: { name?: string; pid?: number; databasePort?: number };
+      let state: {
+        name?: string;
+        pid?: number;
+        databasePort?: number;
+        shadowDatabasePort?: number;
+      };
       try {
         const file = join(/* turbopackIgnore: true */ root, entry, "server.json");
         state = JSON.parse(readFileSync(/* turbopackIgnore: true */ file, "utf8"));
       } catch {
         continue;
       }
-      if (state.pid !== pid || state.databasePort !== port) continue;
+      // El mismo servidor atiende la base principal y la "shadow" de migraciones.
+      if (state.pid !== pid || ![state.databasePort, state.shadowDatabasePort].includes(port)) {
+        continue;
+      }
       const command = (
         await systemTool(["/bin/ps", "/usr/bin/ps"], ["-ww", "-o", "command=", "-p", String(pid)])
       ).trim();
@@ -191,6 +258,23 @@ async function isRegisteredPrismaDev(pid: number, port: number): Promise<boolean
     }
   }
   return false;
+}
+
+const LSOF = ["/usr/sbin/lsof", "/usr/bin/lsof"];
+
+// Antes de conectar: comprueba quién recibiría la conexión.
+export async function assertLocalListener(host: string, port: number): Promise<void> {
+  if (!LISTEN_ADDRESSES[host]) throw new LocalInstanceError("el host no es local");
+  const listeners = findListeningProcesses(
+    await systemTool(LSOF, ["-nP", "+c0", `-iTCP:${port}`, "-sTCP:LISTEN", "-Fpcn"], 1),
+    host,
+    port,
+  );
+  const registered = new Set<number>();
+  for (const { pid, command } of listeners) {
+    if (command !== "postgres" && (await isRegisteredPrismaDev(pid, port))) registered.add(pid);
+  }
+  assessListeners(listeners, registered);
 }
 
 type OpenClient = {
@@ -205,11 +289,12 @@ type OpenClient = {
   };
 };
 
-// `client` es un cliente de `pg` ya conectado.
+// `client` es un cliente de `pg` ya conectado. Devuelve la dirección con la que
+// realmente se habló, para poder fijarla en quien se conecte después.
 export async function assertLocalIsolatedInstance(
   client: unknown,
   expectedDatabase: string,
-): Promise<void> {
+): Promise<string> {
   const open = client as OpenClient;
   const stream = open.connection?.stream;
   if (
@@ -230,10 +315,7 @@ export async function assertLocalIsolatedInstance(
   }
   const facts = (await open.query(FACTS_SQL)).rows[0] as ServerFacts;
   const peers = findPeerProcesses(
-    await systemTool(
-      ["/usr/sbin/lsof", "/usr/bin/lsof"],
-      ["-nP", "+c0", `-iTCP:${connection.local.port}`, "-Fpcn"],
-    ),
+    await systemTool(LSOF, ["-nP", "+c0", `-iTCP:${connection.local.port}`, "-Fpcn"]),
     connection,
   );
   const registeredPrismaDev =
@@ -241,15 +323,40 @@ export async function assertLocalIsolatedInstance(
     peers.length === 1 &&
     (await isRegisteredPrismaDev(peers[0].pid, connection.remote.port));
   assessLocalInstance({ connection, peers, facts, expectedDatabase, registeredPrismaDev });
+  return normalize(connection.remote.address);
 }
 
-// Opciones para un pool de `pg` que verifica CADA conexión nueva antes de
-// entregarla.
+type ConnectCallback = (error: Error | null) => void;
+
+// Un cliente de `pg` que solo llega a una instancia local aislada demostrada.
+// Hace las dos comprobaciones en cada conexión, antes de entregarla.
+export class LocalOnlyClient extends Client {
+  // La dirección con la que realmente se habló.
+  verifiedAddress?: string;
+
+  connect(): Promise<Client>;
+  connect(callback: ConnectCallback): void;
+  connect(callback?: ConnectCallback): Promise<Client> | void {
+    const dial = () => super.connect();
+    const verified = (async () => {
+      await assertLocalListener(this.host, this.port);
+      await dial();
+      try {
+        this.verifiedAddress = await assertLocalIsolatedInstance(this, this.database ?? "");
+      } catch (e) {
+        await this.end().catch(() => {});
+        throw e;
+      }
+      return this;
+    })();
+    if (!callback) return verified;
+    verified.then(() => callback(null), callback);
+  }
+}
+
+// Opciones para un pool de `pg` cuyas conexiones se verifican todas.
 export function localOnlyPoolConfig(url: string | undefined): PoolConfig {
   const target = parseDatabaseTarget(url);
   if (!isLocalTarget(target)) throw new LocalInstanceError("el host no es local");
-  return {
-    connectionString: url,
-    onConnect: (client: ClientBase) => assertLocalIsolatedInstance(client, target.database),
-  };
+  return { connectionString: url, Client: LocalOnlyClient };
 }

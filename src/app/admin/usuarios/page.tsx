@@ -6,7 +6,7 @@ import { Card } from "@/components/ui/Card";
 import { Badge } from "@/components/ui/Badge";
 import { buttonClasses } from "@/components/ui/Button";
 import { formatDate } from "@/lib/format";
-import { ADMIN_NAV_LINKS } from "../nav";
+import { adminNavLinks } from "../nav";
 import { toggleUserActiveAction } from "./actions";
 
 export const dynamic = "force-dynamic";
@@ -22,7 +22,7 @@ export default async function AdminUsersPage({
 
   return (
     <>
-      <DashboardHeader userName={user.name} links={ADMIN_NAV_LINKS} />
+      <DashboardHeader userName={user.name} links={await adminNavLinks()} />
       <main className="mx-auto w-full max-w-6xl flex-1 px-4 py-8">
         <h1 className="text-2xl font-bold tracking-tight">Usuarios</h1>
         {error === "admin" && (

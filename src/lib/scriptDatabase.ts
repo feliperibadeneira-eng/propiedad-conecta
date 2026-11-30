@@ -4,7 +4,7 @@
 //   - Solo se escribe en una instancia local aislada demostrada (ver
 //     localInstance.ts). Un host remoto, o un túnel en localhost, se rechazan.
 //   - Para solo mirar, todo ocurre dentro de una transacción de solo lectura.
-import { Client, type PoolConfig } from "pg";
+import type { PoolConfig } from "pg";
 import { PrismaPg } from "@prisma/adapter-pg";
 import { PrismaClient, type Prisma } from "../generated/prisma/client";
 import { assertDriverResolvesTarget } from "./dbDriverCheck";
@@ -14,7 +14,7 @@ import {
   parseDatabaseTarget,
   type DatabaseTarget,
 } from "./dbTarget";
-import { assertLocalIsolatedInstance, localOnlyPoolConfig } from "./localInstance";
+import { LocalOnlyClient, localOnlyPoolConfig } from "./localInstance";
 
 export class ScriptError extends Error {}
 
@@ -80,16 +80,12 @@ export async function readOnly<T>(
 }
 
 export async function openLocalWriteDatabase(url: string | undefined): Promise<PrismaClient> {
-  const target = checkTarget(url);
+  checkTarget(url);
   const config = localOnlyPoolConfig(url);
   // Se comprueba ya, para fallar antes de empezar y con un mensaje claro; el
   // pool repite la comprobación en cada conexión.
-  const probe = new Client({ connectionString: url });
+  const probe = new LocalOnlyClient({ connectionString: url });
   await probe.connect();
-  try {
-    await assertLocalIsolatedInstance(probe, target.database);
-  } finally {
-    await probe.end();
-  }
+  await probe.end();
   return client(config);
 }

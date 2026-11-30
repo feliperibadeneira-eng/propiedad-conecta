@@ -4,16 +4,22 @@
   "private": true,
   "scripts": {
     "dev": "next dev",
-    "build": "node scripts/migrate-if-configured.mjs && next build",
+    "build": "tsx scripts/deploy-migrations.ts && next build",
     "start": "next start",
     "lint": "eslint",
     "typecheck": "tsc --noEmit",
-    "test": "node --import tsx --test --test-concurrency=1 src/**/*.test.ts",
+    "test": "node --import tsx --test --test-concurrency=1 $(find src -name '*.test.ts' | sort)",
     "postinstall": "prisma generate",
     "db:start": "prisma dev --name propiedad-conecta --detach",
-    "db:push": "prisma db push",
-    "db:migrate": "prisma migrate dev",
-    "db:seed": "tsx prisma/seed.ts"
+    "db:push": "tsx scripts/db.ts db push",
+    "db:migrate": "tsx scripts/db.ts migrate dev",
+    "db:deploy": "tsx scripts/db.ts migrate deploy",
+    "db:reset": "tsx scripts/db.ts migrate reset",
+    "db:status": "tsx scripts/db.ts migrate status",
+    "db:studio": "tsx scripts/db.ts studio",
+    "db:seed": "tsx prisma/seed.ts",
+    "deploy:keygen": "tsx scripts/deploy-keygen.ts",
+    "deploy:authorize": "tsx scripts/authorize-deploy.ts"
   },
   "dependencies": {
     "@prisma/adapter-pg": "^7.9.0",

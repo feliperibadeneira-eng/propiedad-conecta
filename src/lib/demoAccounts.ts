@@ -1,6 +1,6 @@
 import { prisma } from "@/lib/db";
 import { hashPassword } from "@/lib/password";
-import { isDemoModeEnabled } from "@/lib/demoMode";
+import { isDemoModeEnabled } from "@/lib/devFeatures";
 import { generateRandomPassword } from "@/lib/secrets";
 
 // Emails fijos y reservados para /demo (dominio .test, no registrable de
@@ -23,7 +23,7 @@ const DEMO_NAMES: Record<keyof typeof DEMO_EMAILS, string> = {
 // es idempotente. La cuenta nace con una contraseña aleatoria que nadie
 // conoce: /demo inicia la sesión directamente, sin contraseña.
 export async function ensureDemoUser(role: keyof typeof DEMO_EMAILS) {
-  if (!isDemoModeEnabled()) {
+  if (!(await isDemoModeEnabled())) {
     throw new Error("El modo demo está deshabilitado en este entorno.");
   }
   const email = DEMO_EMAILS[role];

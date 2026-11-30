@@ -5,7 +5,7 @@
 // entorno local no hay almacenamiento y la carga queda deshabilitada: a
 // propósito no existe ninguna alternativa temporal pública o insegura.
 import { createLocalStorage } from "./local";
-import { isLocalEnvironment } from "../environment";
+import { isLocalStorageAllowed } from "../devFeatures";
 
 export interface EvidenceStorage {
   put(key: string, data: Buffer, contentType: string): Promise<void>;
@@ -25,13 +25,20 @@ export class StorageNotConfiguredError extends Error {
 
 type Env = Record<string, string | undefined>;
 
-// El adaptador local escribe en disco: solo se usa en un entorno local
-// demostrado (ver environment.ts), nunca por omisión.
-export function isEvidenceStorageAvailable(env: Env = process.env): boolean {
-  return isLocalEnvironment(env);
+// El adaptador local escribe en disco: solo se usa cuando se demuestra que la
+// aplicación trabaja contra una base local (ver devFeatures.ts), nunca por
+// omisión.
+export async function isEvidenceStorageAvailable(
+  env: Env = process.env,
+  prove?: () => Promise<boolean>,
+): Promise<boolean> {
+  return isLocalStorageAllowed(env, prove);
 }
 
-export function getEvidenceStorage(env: Env = process.env): EvidenceStorage {
-  if (!isEvidenceStorageAvailable(env)) throw new StorageNotConfiguredError();
+export async function getEvidenceStorage(
+  env: Env = process.env,
+  prove?: () => Promise<boolean>,
+): Promise<EvidenceStorage> {
+  if (!(await isEvidenceStorageAvailable(env, prove))) throw new StorageNotConfiguredError();
   return createLocalStorage(env.EVIDENCE_LOCAL_DIR);
 }

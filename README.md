@@ -25,16 +25,32 @@ Abre http://localhost:3000. Copia `.env.example` a `.env` si no existe ya
 (el repo incluye un `.env` de desarrollo apuntando al Postgres local de
 `prisma dev`, así que normalmente no hace falta tocar nada para arrancar).
 
-El seed, los scripts de administradores y las pruebas solo escriben en una base
-local que puedan comprobar: `prisma dev --detach` (`npm run db:start`) o un
-PostgreSQL instalado en el equipo. Rechazan bases remotas, túneles y
-contenedores, y necesitan la herramienta `lsof` (incluida en macOS).
+### Comandos
+
+| Comando | Qué hace |
+|---|---|
+| `npm run dev` | Aplicación en desarrollo, contra tu base local |
+| `npm run db:start` | Inicia `prisma dev` en segundo plano |
+| `npm run db:migrate` / `db:deploy` / `db:status` | Crear, aplicar y consultar migraciones **locales** |
+| `npm run db:push` / `db:reset` / `db:studio` / `db:seed` | Resto de operaciones **locales** |
+| `npm test` | Todas las pruebas (borran y crean datos en la base local) |
+| `npm run build` | Compila. Fuera de la producción de Vercel no migra |
+| `npm run start` | Sirve lo compilado, solo contra una base local y sin modo demo |
+| `npm run deploy:keygen` / `deploy:authorize` | Autorización de migraciones en producción (ver [`DEPLOY.md`](DEPLOY.md)) |
+
+La aplicación (`dev` y `start`), el seed, los scripts de administradores, las
+pruebas y los comandos `db:*` solo trabajan contra una base local que puedan
+comprobar: `prisma dev --detach` (`npm run db:start`) o un PostgreSQL instalado
+en el equipo y ejecutado con tu usuario. Rechazan bases remotas, túneles y
+contenedores, y necesitan `lsof` (incluido en macOS; no funciona en Windows).
+Son protecciones contra accidentes, con límites descritos en
+[`DEPLOY.md`](DEPLOY.md#limitaciones-de-las-protecciones).
 
 ### Modo demo
 
 La demo está apagada por defecto. Para usarla en desarrollo local define
 `DEMO_MODE="on"` en tu `.env`; solo funciona con `NODE_ENV` de desarrollo, fuera
-de Vercel y contra una base local. `/demo` requiere haber ingresado como
+de Vercel y contra una base local comprobada. `/demo` requiere haber ingresado como
 administrador y permite entrar como comprador o agente de demostración sin
 contraseña. Con la demo apagada, las cuentas demo no administradoras (incluidas
 las que crea el seed) no pueden iniciar sesión.
@@ -144,10 +160,8 @@ src/app/api/webhooks/stripe  Webhook de Stripe (dormant — ver "Variables de en
 - **Niveles de precio** (`Basic`/`Qualified`/`Premium` en USD): siguen en
   `/admin/configuracion` como resabio del modelo anterior con Stripe, pero
   no se usan — desbloquear un lead siempre cuesta 1 crédito flat.
-- Sin tests automatizados todavía (ver sección 41 del spec original);
-  las reglas críticas están cubiertas por checks explícitos en
-  `purchase.ts` (`assertPurchasable`, `confirmPaymentById`) en vez de
-  suite de tests.
+- Las pruebas automáticas (`npm test`) cubren reglas del servidor; no hay
+  pruebas de interfaz en el navegador.
 
 ## Principio del MVP
 

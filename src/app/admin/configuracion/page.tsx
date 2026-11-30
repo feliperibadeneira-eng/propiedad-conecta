@@ -4,7 +4,7 @@ import { DashboardHeader } from "@/components/DashboardHeader";
 import { Card } from "@/components/ui/Card";
 import { Field, inputBase } from "@/components/ui/Field";
 import { Button } from "@/components/ui/Button";
-import { ADMIN_NAV_LINKS } from "../nav";
+import { adminNavLinks } from "../nav";
 import { updateSettingsAction } from "./actions";
 
 export const dynamic = "force-dynamic";
@@ -32,7 +32,7 @@ export default async function AdminSettingsPage() {
 
   return (
     <>
-      <DashboardHeader userName={user.name} links={ADMIN_NAV_LINKS} />
+      <DashboardHeader userName={user.name} links={await adminNavLinks()} />
       <main className="mx-auto w-full max-w-2xl flex-1 px-4 py-8">
         <h1 className="text-2xl font-bold tracking-tight">Configuración</h1>
         <p className="mt-1 text-sm text-muted">

@@ -13,7 +13,7 @@ import {
   REQUEST_STATUS_LABELS,
   LEAD_PURCHASE_STATUS_LABELS,
 } from "@/lib/enums";
-import { ADMIN_NAV_LINKS } from "../nav";
+import { adminNavLinks } from "../nav";
 import { adminSetStatusAction, adminReactivateAction } from "./actions";
 import type { RequestStatus } from "@/generated/prisma/enums";
 
@@ -31,7 +31,7 @@ export default async function AdminRequestsPage({
 
   return (
     <>
-      <DashboardHeader userName={user.name} links={ADMIN_NAV_LINKS} />
+      <DashboardHeader userName={user.name} links={await adminNavLinks()} />
       <main className="mx-auto w-full max-w-6xl flex-1 px-4 py-8">
         <h1 className="text-2xl font-bold tracking-tight">Solicitudes</h1>
 

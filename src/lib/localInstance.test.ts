@@ -14,15 +14,19 @@ import { prisma } from "./db";
 import { parseDatabaseTarget } from "./dbTarget";
 import {
   assertLocalIsolatedInstance,
+  assessListeners,
   assessLocalInstance,
+  findListeningProcesses,
   findPeerProcesses,
   isLoopback,
   LocalInstanceError,
+  LocalOnlyClient,
   localOnlyPoolConfig,
   type Connection,
   type ServerFacts,
 } from "./localInstance";
 import { openLocalWriteDatabase, readOnly } from "./scriptDatabase";
+import { requireLocalDatabase, singleSessionDatabase } from "./testHelpers";
 import { openTunnel } from "./testTunnel";
 
 const URL_ = process.env.DATABASE_URL!;
@@ -31,10 +35,11 @@ const RUN = Date.now().toString(36);
 let tunnel: Awaited<ReturnType<typeof openTunnel>>;
 
 before(async () => {
+  await requireLocalDatabase();
   tunnel = await openTunnel(URL_);
 });
 after(async () => {
-  tunnel.close();
+  tunnel?.close();
   await prisma.user.deleteMany({ where: { email: { startsWith: `tunel-${RUN}` } } });
   await prisma.$disconnect();
 });
@@ -160,6 +165,37 @@ test("identifica solo el proceso del otro extremo de esta conexión", () => {
   assert.deepEqual(findPeerProcesses("", connection), []);
 });
 
+test("identifica quién recibiría una conexión antes de marcar", () => {
+  const output = [
+    "p900", "cpostgres", "f7", "n127.0.0.1:5432", "f8", "n[::1]:5432",
+    "p35", "cssh", "f4", "n[::1]:5432",
+    "p36", "cnode", "f4", "n*:6000",
+    "p37", "cnode", "f4", "n192.168.1.5:5432",
+    "p38", "cnode", "f4", "n127.0.0.1:50000->127.0.0.1:5432",
+  ].join("\n");
+  const names = (host: string, port = 5432) =>
+    findListeningProcesses(output, host, port).map((p) => p.command);
+  assert.deepEqual(names("127.0.0.1"), ["postgres"]);
+  assert.deepEqual(names("::1"), ["postgres", "ssh"]);
+  assert.deepEqual(names("localhost"), ["postgres", "ssh"]);
+  assert.deepEqual(names("localhost", 6000), ["node"]);
+  assert.deepEqual(names("127.0.0.1", 7000), []);
+  assert.deepEqual(names("db.example.com"), []);
+});
+
+test("solo se marca si todo lo que escucha es un motor de base de datos", () => {
+  const postgres = { pid: 900, command: "postgres" };
+  const node = { pid: 7, command: "node" };
+  assert.doesNotThrow(() => assessListeners([postgres], new Set()));
+  assert.doesNotThrow(() => assessListeners([node], new Set([7])));
+  assert.throws(() => assessListeners([], new Set()), /ningún proceso/);
+  assert.throws(() => assessListeners([node], new Set()), /proceso "node"/);
+  assert.throws(() => assessListeners([node], new Set([8])), LocalInstanceError);
+  for (const command of ["ssh", "kubectl", "socat", "com.docker.backend", "pgbouncer"]) {
+    assert.throws(() => assessListeners([postgres, { pid: 1, command }], new Set()), LocalInstanceError);
+  }
+});
+
 // ---------- Contra la base de pruebas ----------
 
 async function verify(url: string) {
@@ -176,8 +212,61 @@ test("la conexión directa a la base de pruebas supera la comprobación", async 
   await verify(URL_);
 });
 
+// Segunda comprobación, con un cliente corriente que ya se conectó.
 test("la misma base a través de un túnel en localhost se rechaza", async () => {
   await assert.rejects(verify(tunnel.url), /el otro extremo es el proceso "node"/);
+});
+
+async function connectLocalOnly(url: string) {
+  const client = new LocalOnlyClient({ connectionString: url });
+  await client.connect();
+  await client.end();
+  return client;
+}
+
+test("el túnel se rechaza antes de recibir ninguna conexión", async () => {
+  const before = await tunnel.connections();
+  await assert.rejects(connectLocalOnly(tunnel.url), /en ese puerto escucha el proceso "node"/);
+  const asLocalhost = new URL(tunnel.url);
+  asLocalhost.hostname = "localhost";
+  await assert.rejects(connectLocalOnly(asLocalhost.toString()), LocalInstanceError);
+  assert.equal(await tunnel.connections(), before);
+  // El contador funciona: una conexión sin la comprobación sí llega.
+  await assert.rejects(verify(tunnel.url), LocalInstanceError);
+  assert.equal(await tunnel.connections(), before + 1);
+});
+
+test("el cliente verificado se conecta en directo y recuerda la dirección", async () => {
+  const client = await connectLocalOnly(URL_);
+  assert.match(client.verifiedAddress!, /^(127\.0\.0\.1|::1)$/);
+});
+
+// Aquí quien escucha es el PostgreSQL correcto: solo la comprobación posterior a
+// la conexión puede rechazarlo. Se usa una base desechable para no alterar la de
+// pruebas.
+test("el cliente verificado rechaza una base que no está aislada", async (t) => {
+  if (await singleSessionDatabase(prisma)) return t.skip("requiere un PostgreSQL real");
+  const name = `prueba_aislada_${RUN}`;
+  const url = new URL(URL_);
+  url.pathname = `/${name}`;
+  await prisma.$executeRawUnsafe(`CREATE DATABASE ${name}`);
+  try {
+    await connectLocalOnly(url.toString());
+    const setup = new Client({ connectionString: url.toString() });
+    await setup.connect();
+    await setup.query("CREATE FOREIGN DATA WRAPPER ficticio; CREATE SERVER externo FOREIGN DATA WRAPPER ficticio");
+    await setup.end();
+    await assert.rejects(connectLocalOnly(url.toString()), /no está aislada/);
+  } finally {
+    await prisma.$executeRawUnsafe(`DROP DATABASE ${name} WITH (FORCE)`);
+  }
+});
+
+test("el cliente verificado no marca a un host que no es local", async () => {
+  await assert.rejects(
+    connectLocalOnly("postgres://u:p@base-remota.invalid:5432/db"),
+    /el host no es local/,
+  );
 });
 
 test("un túnel dentro del propio proceso también se rechaza", async () => {
@@ -200,7 +289,9 @@ test("un túnel dentro del propio proceso también se rechaza", async () => {
 });
 
 test("los scripts no pueden abrir para escribir a través de un túnel ni en remoto", async () => {
+  const connections = await tunnel.connections();
   await assert.rejects(openLocalWriteDatabase(tunnel.url), LocalInstanceError);
+  assert.equal(await tunnel.connections(), connections);
   await assert.rejects(
     openLocalWriteDatabase("postgres://u:p@base-remota.invalid/db?sslmode=require"),
     /host no es local/,
@@ -258,9 +349,11 @@ const written = () => prisma.user.count({ where: { email: { startsWith: `tunel-$
 test("las pruebas escriben en directo pero nunca a través de un túnel", async () => {
   assert.match(writeFromTestProcess(URL_), /ESCRITO/);
   const count = await written();
+  const connections = await tunnel.connections();
   const out = writeFromTestProcess(tunnel.url);
   assert.match(out, /RECHAZADO[\s\S]*No se puede demostrar/);
   assert.equal(await written(), count);
+  assert.equal(await tunnel.connections(), connections);
 });
 
 test("ninguna variable de entorno desactiva la comprobación", async () => {
@@ -282,6 +375,7 @@ test("ninguna variable de entorno desactiva la comprobación", async () => {
       );
     }
     const count = await written();
+    const connections = await tunnel.connections();
     const out = writeFromTestProcess(tunnel.url, {
       PATH: `${fake}:${process.env.PATH}`,
       HOME: fake,
@@ -297,6 +391,7 @@ test("ninguna variable de entorno desactiva la comprobación", async () => {
     });
     assert.match(out, /RECHAZADO[\s\S]*No se puede demostrar/);
     assert.equal(await written(), count);
+    assert.equal(await tunnel.connections(), connections);
     assert.equal(existsSync(marker), false, "no debe ejecutar herramientas del PATH");
   } finally {
     rmSync(fake, { recursive: true, force: true });

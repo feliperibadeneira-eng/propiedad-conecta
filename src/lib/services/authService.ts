@@ -1,7 +1,8 @@
 import { prisma } from "@/lib/db";
 import { hashPassword, verifyPassword, createSession } from "@/lib/auth";
 import { getStartingCredits } from "@/lib/settings";
-import { isBlockedDemoAccount, isDemoEmail } from "@/lib/demoMode";
+import { isDemoEmail } from "@/lib/demoMode";
+import { isBlockedDemoAccount } from "@/lib/devFeatures";
 import type { AgentRegisterInput, BuyerRegisterInput } from "@/lib/validators/auth";
 
 export class AuthError extends Error {}
@@ -97,7 +98,7 @@ export async function loginWithPassword(email: string, password: string) {
   const user = await prisma.user.findUnique({
     where: { email: email.trim().toLowerCase() },
   });
-  if (!user || !user.active || isBlockedDemoAccount(user)) {
+  if (!user || !user.active || (await isBlockedDemoAccount(user))) {
     throw new AuthError("Email o contraseña incorrectos.");
   }
   const valid = await verifyPassword(password, user.passwordHash);

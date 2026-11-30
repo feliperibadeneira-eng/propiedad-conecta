@@ -11,13 +11,27 @@ import {
 } from "./dbTarget";
 import { assertDriverResolvesTarget } from "./dbDriverCheck";
 import { isLocalEnvironment } from "./environment";
-import { isBlockedDemoAccount, isDemoEmail, isDemoModeEnabled } from "./demoMode";
+import { isDemoEmail, isDemoRequested } from "./demoMode";
+import { isBlockedDemoAccount, isDemoModeEnabled } from "./devFeatures";
 import { getEvidenceStorage, isEvidenceStorageAvailable, StorageNotConfiguredError } from "./storage";
-import { assertSafeTestDatabase, isTestProcess } from "./testDatabaseGuard";
+import {
+  assertSafeTestDatabase,
+  currentRuntime,
+  databaseConnection,
+  isTestProcess,
+  startedByNextStart,
+  type Runtime,
+} from "./databaseConnection";
+import { LocalOnlyClient } from "./localInstance";
+import nextConfig from "../../next.config";
 
 const LOCAL = "postgres://u:p@localhost:5432/db";
 const REMOTE = "postgres://u:p@ep-algo.neon.tech/db?sslmode=require";
 const local = { NODE_ENV: "development", DATABASE_URL: LOCAL };
+// Respuestas de la comprobación de la base, para probar las reglas del entorno
+// por separado. La comprobación real se prueba en devFeatures.test.ts.
+const proven = async () => true;
+const unproven = async () => false;
 
 // ---------- Destino de la base ----------
 
@@ -126,23 +140,32 @@ test("local solo cuando se demuestra", () => {
   }
 });
 
-test("la demo está apagada por defecto y no se activa fuera de local", () => {
-  assert.equal(isDemoModeEnabled(local), false);
+test("la demo está apagada por defecto y no se activa fuera de local", async () => {
+  assert.equal(await isDemoModeEnabled(local, proven), false);
   for (const value of ["off", "true", "1", "ON", ""]) {
-    assert.equal(isDemoModeEnabled({ ...local, DEMO_MODE: value }), false, value);
+    assert.equal(await isDemoModeEnabled({ ...local, DEMO_MODE: value }, proven), false, value);
   }
-  assert.equal(isDemoModeEnabled({ ...local, DEMO_MODE: "on" }), true);
+  assert.equal(await isDemoModeEnabled({ ...local, DEMO_MODE: "on" }, proven), true);
+  // Aunque la base se demostrara local, el entorno puede apagarla.
   for (const [label, env] of Object.entries(NOT_LOCAL)) {
-    assert.equal(isDemoModeEnabled({ ...env, DEMO_MODE: "on" }), false, label);
+    assert.equal(isDemoRequested({ ...env, DEMO_MODE: "on" }), false, label);
+    assert.equal(await isDemoModeEnabled({ ...env, DEMO_MODE: "on" }, proven), false, label);
   }
 });
 
-test("fuera de local no hay almacenamiento de evidencias ni alternativa temporal", () => {
-  assert.equal(isEvidenceStorageAvailable(local), true);
+test("sin demostrar la base, ninguna variable enciende la demo ni el almacenamiento", async () => {
+  const everything = { ...local, DEMO_MODE: "on", EVIDENCE_LOCAL_DIR: "cualquiera" };
+  assert.equal(await isDemoModeEnabled(everything, unproven), false);
+  assert.equal(await isEvidenceStorageAvailable(everything, unproven), false);
+  await assert.rejects(getEvidenceStorage(everything, unproven), StorageNotConfiguredError);
+});
+
+test("fuera de local no hay almacenamiento de evidencias ni alternativa temporal", async () => {
+  assert.equal(await isEvidenceStorageAvailable(local, proven), true);
   for (const [label, env] of Object.entries(NOT_LOCAL)) {
-    assert.equal(isEvidenceStorageAvailable(env), false, label);
-    assert.throws(
-      () => getEvidenceStorage({ ...env, EVIDENCE_LOCAL_DIR: "cualquiera" }),
+    assert.equal(await isEvidenceStorageAvailable(env, proven), false, label);
+    await assert.rejects(
+      getEvidenceStorage({ ...env, EVIDENCE_LOCAL_DIR: "cualquiera" }, proven),
       StorageNotConfiguredError,
       label,
     );
@@ -175,18 +198,22 @@ test("se reconocen los dos dominios demo, con subdominios y punto final", () => 
   }
 });
 
-test("fuera de la demo se bloquean los no administradores de ambos dominios", () => {
+test("fuera de la demo se bloquean los no administradores de ambos dominios", async () => {
   const prod = { NODE_ENV: "production", DATABASE_URL: REMOTE, DEMO_MODE: "on" };
+  const demo = { ...local, DEMO_MODE: "on" };
   for (const domain of ["propiedadconecta.test", "propertymatch.test"]) {
     for (const role of ["AGENT", "BUYER"]) {
       const user = { email: `demo@${domain}`, role };
-      assert.equal(isBlockedDemoAccount(user, prod), true);
-      assert.equal(isBlockedDemoAccount(user, { ...local, DEMO_MODE: "on" }), false);
+      assert.equal(await isBlockedDemoAccount(user, prod, proven), true);
+      assert.equal(await isBlockedDemoAccount(user, demo, proven), false);
+      assert.equal(await isBlockedDemoAccount(user, demo, unproven), true);
     }
     // Administrador demo: no se bloquea por código para no perder el acceso.
-    assert.equal(isBlockedDemoAccount({ email: `demo@${domain}`, role: "ADMIN" }, prod), false);
+    const admin = { email: `demo@${domain}`, role: "ADMIN" };
+    assert.equal(await isBlockedDemoAccount(admin, prod, unproven), false);
   }
-  assert.equal(isBlockedDemoAccount({ email: "a@real.com", role: "AGENT" }, prod), false);
+  const real = { email: "a@real.com", role: "AGENT" };
+  assert.equal(await isBlockedDemoAccount(real, prod, unproven), false);
 });
 
 // ---------- Protección de las pruebas ----------
@@ -208,6 +235,88 @@ test("un proceso de pruebas solo admite una base local", () => {
   assert.doesNotThrow(() =>
     assertSafeTestDatabase({ NODE_ENV: "production", DATABASE_URL: REMOTE }, ["next", "start"]),
   );
+});
+
+// Cómo se ve el proceso en cada forma de ejecutar la aplicación.
+const NEXT_BIN = "/x/node_modules/.bin/next";
+const platform: Runtime = {
+  compiledByNext: true,
+  buildMode: "production",
+  args: ["/usr/bin/node", "/var/runtime/index.mjs"],
+};
+const nextStart: Runtime = { ...platform, args: ["/usr/bin/node", NEXT_BIN, "start"] };
+const nextDev: Runtime = { compiledByNext: true, buildMode: "development", args: ["next", "dev"] };
+
+test("solo la aplicación compilada y arrancada por la plataforma se conecta sin comprobar", () => {
+  const deployed = databaseConnection({ DATABASE_URL: REMOTE }, platform);
+  assert.equal(deployed.verified, false);
+  assert.equal(deployed.development, false);
+  assert.equal(deployed.config.Client, undefined);
+});
+
+test("next start solo se conecta a una base local verificada y sin funciones de desarrollo", () => {
+  for (const env of [{}, { NODE_ENV: "production" }, { NODE_ENV: "development", VERCEL: "1" }]) {
+    assert.throws(() => databaseConnection({ ...env, DATABASE_URL: REMOTE }, nextStart), /local/);
+    const result = databaseConnection({ ...env, DATABASE_URL: LOCAL }, nextStart);
+    assert.equal(result.verified, true);
+    assert.equal(result.development, false);
+    assert.equal(result.config.Client, LocalOnlyClient);
+  }
+});
+
+test("se reconoce next start en todas sus formas, y nada más", () => {
+  for (const args of [
+    ["node", NEXT_BIN, "start"],
+    ["node", "/x/node_modules/next/dist/bin/next", "start", "-p", "3000"],
+    ["node", "C:\\x\\node_modules\\next\\dist\\bin\\next.js", "start"],
+    ["--inspect", "node", "/usr/local/bin/next", "start", "carpeta"],
+    ["next", "start"],
+  ]) {
+    assert.equal(startedByNextStart(args), true, args.join(" "));
+  }
+  for (const args of [
+    ["node", NEXT_BIN, "build"],
+    ["node", NEXT_BIN, "dev"],
+    ["node", "/var/runtime/index.mjs"],
+    ["node", "/x/next-start.js", "start"],
+    ["node", "/x/next/server.js", "start"],
+  ]) {
+    assert.equal(startedByNextStart(args), false, args.join(" "));
+  }
+});
+
+test("en desarrollo, y en cualquier código sin compilar, la conexión se verifica", () => {
+  const scripts: Runtime = { compiledByNext: false, buildMode: "production", args: ["node", "x.ts"] };
+  for (const runtime of [
+    nextDev,
+    scripts,
+    { ...scripts, buildMode: undefined },
+    { ...scripts, buildMode: "staging" },
+    { ...platform, buildMode: "development" },
+  ]) {
+    const label = JSON.stringify(runtime);
+    const result = databaseConnection({ DATABASE_URL: LOCAL }, runtime);
+    assert.equal(result.verified, true, label);
+    assert.equal(result.development, runtime.buildMode !== "production", label);
+    assert.equal(result.config.Client, LocalOnlyClient, label);
+    assert.throws(() => databaseConnection({ DATABASE_URL: REMOTE }, runtime), /local/, label);
+  }
+});
+
+test("un proceso de pruebas se verifica aunque parezca la aplicación desplegada", () => {
+  const runtime = { ...platform, args: ["--test"] };
+  assert.equal(databaseConnection({ DATABASE_URL: LOCAL }, runtime).verified, true);
+  assert.throws(() => databaseConnection({ DATABASE_URL: REMOTE }, runtime));
+});
+
+test("la marca de código compilado la pone Next.js y no una variable", () => {
+  assert.equal(nextConfig.compiler?.defineServer?.__COMPILED_BY_NEXT__, true);
+  process.env.__COMPILED_BY_NEXT__ = "true";
+  try {
+    assert.equal(currentRuntime().compiledByNext, false);
+  } finally {
+    delete process.env.__COMPILED_BY_NEXT__;
+  }
 });
 
 // Comprueba el cliente real: al cargarlo en un proceso de pruebas con una base

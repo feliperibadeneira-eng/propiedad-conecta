@@ -55,7 +55,7 @@ export default async function PurchasedLeadDetailPage({
     listSharedPropertiesForAgent(user.agentProfileId!, purchase.id),
     listEvidenceForAgent(user.agentProfileId!, purchase.id),
   ]);
-  const canUpload = isEvidenceStorageAvailable();
+  const canUpload = await isEvidenceStorageAvailable();
   // El límite de tamaño es del caso: suman todas sus solicitudes.
   const caseBytes = refundRequests
     .flatMap((r) => r.evidenceFiles)

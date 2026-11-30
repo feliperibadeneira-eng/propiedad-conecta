@@ -27,6 +27,9 @@ Estas son **todas** las que el código realmente lee (verificado con
 | `SHADOW_DATABASE_URL` | Solo la usa Prisma CLI para *calcular* migraciones nuevas (`prisma migrate dev`) al desarrollar localmente. | **No.** Nunca se lee fuera de ese comando de desarrollo. | Solo en tu `.env` local. No la cargues en Vercel. |
 | `STRIPE_SECRET_KEY` | La usa `src/lib/stripe.ts`, que hoy **no está conectado a ningún botón de la app** — es código dormido de una integración anterior. | **No, por ahora.** El flujo de créditos no depende de Stripe. | No hace falta configurarla. |
 | `STRIPE_WEBHOOK_SECRET` | La usa `src/app/api/webhooks/stripe/route.ts`, mismo estado: dormido, sin uso activo. | **No, por ahora.** | No hace falta configurarla. |
+| `DEPLOY_AUTH_PUBLIC_KEY` | Clave pública con la que el build verifica la autorización de migraciones. | **Sí, para aplicar migraciones** (ver «Migraciones en producción»). | Vercel, solo en el entorno de producción. La genera `npm run deploy:keygen`. |
+| `VERCEL`, `VERCEL_ENV` | Indican al build dónde se ejecuta. | **Sí.** | Las pone Vercel; las variables de sistema del proyecto deben estar activadas. |
+| `VERCEL_OIDC_TOKEN` | Token firmado por Vercel que identifica el proyecto y el entorno del build. | **Sí, en cada build de producción.** | Lo pone Vercel («Secure backend access with OIDC federation»). No lo configures a mano. |
 
 `NEXT_PUBLIC_STRIPE_PUBLISHABLE_KEY` y `NEXT_PUBLIC_BASE_URL` aparecen en
 `.env.example` pero **ningún archivo del código las lee hoy** (quedaron del
@@ -45,58 +48,130 @@ No las cargues en Vercel ni en ningún servidor.
 
 La demo y el almacenamiento local exigen además un entorno local demostrado:
 `NODE_ENV` de desarrollo o de pruebas, sin las variables `VERCEL` ni
-`VERCEL_ENV` (las define la plataforma) y con `DATABASE_URL` apuntando a
-`localhost`, `127.0.0.1` o `[::1]`. En cualquier otro caso quedan apagados.
+`VERCEL_ENV` (las define la plataforma), y una conexión comprobada con una base
+local (ver «Qué puede conectarse a qué»). En cualquier otro caso quedan
+apagados. Con `next start` están siempre apagados.
 
-## Usar la base de producción sin dejar la URL en el historial
+## Qué puede conectarse a qué
 
-Sirve para aplicar migraciones y para consultar el estado de las cuentas. Los
-scripts que crean o modifican cuentas **no escriben en bases remotas** (ver
-«Dónde pueden escribir los scripts»).
+| Cómo se ejecuta | Base admitida |
+|---|---|
+| `npm run dev`, `npm run start`, pruebas y scripts | Solo una instancia local aislada demostrada |
+| `npm run db:*`, seed y scripts de administradores al escribir | Solo una instancia local aislada demostrada |
+| `npx prisma …` que modifica datos, con la configuración del proyecto | Solo una instancia local aislada demostrada (excepción: `migrate deploy` autorizado en Vercel) |
+| `npx prisma migrate status` y `secure-demo-accounts.ts` sin `--apply` | Cualquiera: solo consultan |
+| `npm run build` fuera de la producción de Vercel | Ninguna: no abre conexiones para migrar |
+| Aplicación desplegada en Vercel | La de su `DATABASE_URL`, sin comprobación |
 
-La URL contiene la contraseña. No la escribas delante de un comando. Cárgala en
-la terminal con una lectura oculta (pégala y pulsa Enter):
+«Instancia local aislada demostrada» no significa que la URL diga `localhost`.
+En cada conexión se comprueba:
+
+1. **Antes de conectar**, que quien escucha en ese puerto es un PostgreSQL de este
+   equipo o el servidor de `prisma dev --detach` (el que inicia
+   `npm run db:start`).
+2. **Ya conectado**, que el proceso del otro extremo es el propio motor que
+   responde, y que no es una réplica ni tiene replicación o servidores externos.
+
+Se rechazan las bases remotas y los túneles y proxies en `localhost` antes de
+que la conexión salga hacia ellos. Los contenedores tampoco se admiten
+(comprobado por el nombre del proceso, no con Docker real). Ninguna variable ni
+opción del proyecto desactiva la comprobación; sus límites están en
+«Limitaciones de las protecciones».
+
+Requisitos: `lsof` y el servidor ejecutándose con tu mismo usuario (un
+PostgreSQL instalado como servicio de otro usuario no se puede comprobar y se
+rechaza). Solo se ha probado en macOS. No funciona en Windows ni con URL
+`[::1]`.
+
+## Consultar la base de producción sin dejar la URL en el historial
+
+Desde tu equipo solo se admiten consultas. La URL contiene la contraseña: no la
+escribas delante de un comando. Cárgala en la terminal con una lectura oculta
+(pégala y pulsa Enter):
 
 ```bash
 read -rs DATABASE_URL && export DATABASE_URL
 ```
 
-Ejecuta los comandos que necesites y, al terminar, quítala:
+Ejecuta la consulta y, al terminar, quítala:
 
 ```bash
 unset DATABASE_URL
 ```
 
+No uses `npx prisma db pull`, `db execute` ni `studio` para consultar
+producción: cuentan como comandos que pueden modificar y se rechazan.
+
 ## Base de datos
 
 ### 1. Conectar Postgres de producción
 
-Creá la base en tu proveedor (Neon, Vercel Postgres, Supabase...) y copiá su
-cadena de conexión — normalmente ya viene con `?sslmode=require`. Esa es tu
-`DATABASE_URL` de producción.
+Crea la base en tu proveedor (Neon, Vercel Postgres, Supabase...) y copia su
+cadena de conexión (normalmente ya incluye `?sslmode=require`). Esa es tu
+`DATABASE_URL` de producción. Configúrala en Vercel; no la guardes en tu `.env`.
 
-### 2. Migraciones
-
-El script `build` del proyecto ya incluye el paso de migrar:
-
-```json
-"build": "prisma migrate deploy && next build"
-```
-
-Es decir: **no hace falta correr nada a mano** — cada vez que Vercel
-construye el proyecto, aplica automáticamente las migraciones pendientes
-contra la `DATABASE_URL` configurada, y recién después compila. Si alguna
-vez necesitás aplicarlas manualmente (por ejemplo antes de crear el primer
-admin), el comando es:
+### 2. Migraciones en local
 
 ```bash
-npx prisma migrate deploy
+npm run db:migrate   # crea una migración y la aplica (prisma migrate dev)
 ```
 
-(con `DATABASE_URL` cargada como se explica arriba).
+También `db:deploy`, `db:status`, `db:push`, `db:reset` y `db:studio`. Solo
+trabajan contra tu base local y rechazan `--url`, `--schema` y `--config`.
 
-`prisma migrate deploy` **nunca borra datos** — solo aplica los cambios de
-esquema pendientes, uno por uno, sin tocar filas existentes.
+### Migraciones en producción
+
+El build ya **no** ejecuta `prisma migrate deploy` por su cuenta:
+
+```json
+"build": "tsx scripts/deploy-migrations.ts && next build"
+```
+
+Fuera del entorno de producción de Vercel (equipo local, preview) ese paso no
+abre ninguna conexión. En producción aplica migraciones solo si se cumple todo:
+
+1. El build presenta un `VERCEL_OIDC_TOKEN` firmado por Vercel, de entorno
+   `production`. Sin él **el build falla, aunque no haya nada pendiente**.
+2. El repositorio contiene `prisma/deploy-authorization.json` firmado con tu
+   clave, y su firma se verifica con `DEPLOY_AUTH_PUBLIC_KEY`.
+3. La autorización no ha caducado (72 horas), es para ese proyecto y esa base, y
+   nombra **exactamente** las migraciones pendientes, con el mismo SQL.
+
+Si no hay migraciones pendientes no hace falta autorización. Si el build falla,
+Vercel no publica esa versión.
+
+**Preparación (una sola vez), antes de fusionar esta versión:**
+
+1. En Vercel, activa las variables de sistema y revisa «Secure backend access
+   with OIDC federation» (Settings → Security).
+2. En tu equipo, crea la clave. Te pide una contraseña de 12 caracteres o más y
+   la guarda cifrada en `~/.propiedad-conecta/deploy-key.pem`:
+
+   ```bash
+   npm run deploy:keygen
+   ```
+
+3. Copia la clave pública que muestra a Vercel como `DEPLOY_AUTH_PUBLIC_KEY`,
+   **solo para producción**. Guarda la clave privada y la contraseña fuera del
+   repositorio.
+
+**En cada despliegue con migraciones:**
+
+1. Autoriza las migraciones pendientes (si no sabes cuáles son, el build
+   fallido las enumera). Pide la base como `host:puerto/base`, el ID del proyecto
+   (`prj_…`), la palabra `AUTORIZO` y la contraseña de la clave. No se conecta a
+   nada:
+
+   ```bash
+   npm run deploy:authorize -- 20261130120000_add_evidence_files
+   ```
+
+2. Revisa y commitea `prisma/deploy-authorization.json`, y despliega antes de que
+   caduque.
+
+**Si una migración falla a medias** en producción, estas herramientas no la
+reparan: `prisma migrate resolve` contra una base remota se rechaza. Hace falta
+un procedimiento manual con tu proveedor.
 
 ### 3. Qué NO correr en producción
 
@@ -111,23 +186,47 @@ sección).
 ## Dónde pueden escribir los scripts
 
 `create-first-admin.ts`, `secure-demo-accounts.ts` y el seed solo escriben en
-una instancia **local y aislada**, y lo comprueban en cada conexión: no basta con
-que la URL diga `localhost`. El proceso de este equipo que atiende la conexión
-debe ser el propio servidor de base de datos:
-
-- un PostgreSQL instalado en el equipo, o
-- el de `prisma dev --detach` (el que inicia `npm run db:start`).
-
-Se rechazan las bases remotas, los túneles y proxies (SSH, `port-forward`,
-proxy de la nube), los contenedores, las réplicas y las instancias con
-replicación o servidores externos. Hace falta la herramienta `lsof` (incluida en
-macOS). Las pruebas automáticas aplican la misma regla. No hay ninguna variable
-ni opción para saltársela.
+una instancia local aislada demostrada (ver «Qué puede conectarse a qué»). Las
+pruebas automáticas aplican la misma regla.
 
 **Consecuencia:** hoy no existe una forma admitida de crear el primer
 administrador ni de asegurar las cuentas demo **en producción** con estos
 scripts. Ese procedimiento está pendiente de definirse y autorizarse. Solo la
 consulta de estado, de solo lectura, funciona contra una base remota.
+
+## Limitaciones de las protecciones
+
+Evitan **accidentes** en los flujos del proyecto. No son una barrera de
+seguridad contra quien tenga las credenciales de producción o pueda ejecutar
+otro código. En concreto:
+
+- Prisma con otra configuración no pasa por la protección: `--config otro.ts`,
+  ejecutarlo desde otra carpeta con su propia configuración, o añadir
+  `prisma7.config.*` o `prisma.config.js` (Prisma los carga **antes** que
+  `prisma.config.ts`; una prueba falla si aparecen).
+- `psql`, un script propio con `pg`, o modificar el código o `NODE_OPTIONS`
+  tampoco pasan por ella.
+- Una aplicación compilada que se arranque sin la CLI de Next.js (un servidor
+  propio) se trata como desplegada y no comprueba la base.
+- `next build` no comprueba la base. Hoy no abre ninguna conexión al compilar
+  (comprobado con URL remota y por túnel); una página nueva que consultara la
+  base durante la compilación lo haría sin comprobar.
+- El token OIDC demuestra que Vercel lo emitió para el proyecto, no que el
+  proceso corra dentro de Vercel. Quien obtenga un token de producción **y**
+  tenga una autorización vigente podría intentar migrar desde otro equipo. La
+  comprobación de que el equipo es Amazon Linux solo frena descuidos.
+- Quien administre el proyecto de Vercel puede cambiar la clave pública. Quien
+  pueda cambiar el código puede quitar las comprobaciones: protege la rama y
+  revisa los cambios.
+- **Nada de esto se ha probado en Vercel real**: ni el token, ni la detección
+  del build, ni que la aplicación desplegada conecte. Antes de producción,
+  comprueba un despliegue de preview **con una base que no sea la de
+  producción** (el build de preview no verifica el token ni migra).
+
+**Arquitectura recomendada** (no implementada): no tener credenciales de
+producción en equipos de desarrollo; usar en la aplicación un usuario de base
+sin permisos para cambiar el esquema; y migrar con otro usuario desde un trabajo
+de CI con aprobación manual, fuera del build de Vercel.
 
 ## Primer administrador
 
@@ -224,18 +323,15 @@ rol `ADMIN`: eso no demuestra que puedas entrar con ella.
 
 1. En [vercel.com](https://vercel.com/new), **Add New → Project** e
    importá el repositorio de GitHub de Propiedad Conecta.
-2. Vercel detecta Next.js automáticamente — no hace falta tocar el
-   Build Command ni el Install Command (`npm install` + `npm run build`,
-   que ya incluye `prisma generate` vía `postinstall` y `prisma migrate
-   deploy` vía `build`).
-3. En **Settings → Environment Variables**, cargá únicamente
-   `DATABASE_URL` (ver tabla arriba — es la única obligatoria).
-4. **Deploy**. Vercel va a instalar dependencias, generar el cliente de
-   Prisma, aplicar las migraciones contra tu Postgres de producción, y
-   compilar el sitio.
-5. Si preferís aplicar las migraciones antes del primer deploy (opcional,
-   ya que el build las aplica solo), podés correr `prisma migrate deploy`
-   manualmente como se explicó arriba.
+2. Vercel detecta Next.js automáticamente: no cambies el Build Command ni el
+   Install Command (`npm install` ejecuta `prisma generate` vía `postinstall`, y
+   `npm run build` incluye el paso de migraciones).
+3. En **Settings → Environment Variables**, carga `DATABASE_URL` y, para
+   producción, `DEPLOY_AUTH_PUBLIC_KEY`.
+4. Completa «Migraciones en producción». En una base nueva todas las migraciones
+   están pendientes y hay que autorizarlas todas.
+5. **Deploy**. Vercel instala dependencias, aplica las migraciones autorizadas y
+   compila el sitio.
 6. El primer administrador de producción **no puede crearse todavía** con los
    scripts del repositorio (ver «Dónde pueden escribir los scripts»). Una base
    de producción nueva necesita antes un procedimiento autorizado.

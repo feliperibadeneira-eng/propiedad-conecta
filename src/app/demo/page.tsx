@@ -1,10 +1,10 @@
 import { notFound } from "next/navigation";
 import { requireAdmin } from "@/lib/auth";
-import { isDemoModeEnabled } from "@/lib/demoMode";
+import { isDemoModeEnabled } from "@/lib/devFeatures";
 import { DashboardHeader } from "@/components/DashboardHeader";
 import { Card } from "@/components/ui/Card";
 import { Button } from "@/components/ui/Button";
-import { ADMIN_NAV_LINKS } from "../admin/nav";
+import { adminNavLinks } from "../admin/nav";
 import { demoLoginAction } from "./actions";
 
 export const metadata = { title: "Modo demo — Propiedad Conecta" };
@@ -13,10 +13,10 @@ export const metadata = { title: "Modo demo — Propiedad Conecta" };
 // quien visita no es ADMIN (sección "No quiero acceso público a /demo").
 export default async function DemoPage() {
   const user = await requireAdmin();
-  if (!isDemoModeEnabled()) notFound();
+  if (!(await isDemoModeEnabled())) notFound();
   return (
     <>
-      <DashboardHeader userName={user.name} links={ADMIN_NAV_LINKS} />
+      <DashboardHeader userName={user.name} links={await adminNavLinks()} />
       <main className="mx-auto w-full max-w-2xl flex-1 px-4 py-10">
         <h1 className="text-2xl font-bold tracking-tight">Modo demo</h1>
         <p className="mt-2 text-sm text-muted">

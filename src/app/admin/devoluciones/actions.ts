@@ -100,7 +100,7 @@ export async function deleteEvidenceAction(
         reason: String(formData.get("reason") || ""),
         confirmed: formData.get("confirm") === "on",
       },
-      getEvidenceStorage(),
+      await getEvidenceStorage(),
     );
   } catch (e) {
     if (!(e instanceof EvidenceError) && !(e instanceof StorageNotConfiguredError)) throw e;
