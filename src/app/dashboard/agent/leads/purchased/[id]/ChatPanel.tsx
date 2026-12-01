@@ -12,6 +12,7 @@ import { Card } from "@/components/ui/Card";
 import { Button } from "@/components/ui/Button";
 import { inputBase } from "@/components/ui/Field";
 import { formatRelativeTime } from "@/lib/format";
+import { submitKeepingValues } from "@/lib/submitKeepingValues";
 
 type MessagesPage = Awaited<ReturnType<typeof listConversationMessagesAction>>;
 type ConversationMessage = MessagesPage["messages"][number];
@@ -130,6 +131,7 @@ export function ChatPanel({
       <form
         ref={formRef}
         action={formAction}
+        onSubmit={submitKeepingValues(formAction)}
         className="mt-4 flex items-start gap-2"
       >
         <input

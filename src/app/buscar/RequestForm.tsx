@@ -11,6 +11,7 @@ import {
   PROPERTY_TYPE_LABELS,
   CONTACT_PREFERENCE_LABELS,
 } from "@/lib/enums";
+import { submitKeepingValues } from "@/lib/submitKeepingValues";
 import type { PropertyType } from "@/generated/prisma/enums";
 
 const initialState: CreateRequestState = {};
@@ -34,7 +35,11 @@ export function RequestForm() {
   const err = state.fieldErrors ?? {};
 
   return (
-    <form action={formAction} className="space-y-6">
+    <form
+      action={formAction}
+      onSubmit={submitKeepingValues(formAction)}
+      className="space-y-6"
+    >
       <Card className="space-y-5 p-6">
         <h2 className="font-semibold">¿Qué estás buscando?</h2>
         <div className="grid gap-4 sm:grid-cols-2">

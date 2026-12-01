@@ -15,6 +15,7 @@ import { Button, buttonClasses } from "@/components/ui/Button";
 import { Badge } from "@/components/ui/Badge";
 import { propertyPhotoUrl } from "@/lib/propertyPhotos";
 import { MAX_IMAGES_PER_PROPERTY } from "@/lib/propertyPhotoRules";
+import { submitKeepingValues } from "@/lib/submitKeepingValues";
 
 const initialState: PhotoActionState = {};
 
@@ -102,13 +103,20 @@ export function PropertyPhotosManager({
       )}
 
       {remainingSlots > 0 && (
-        <form action={formAction} className="space-y-3 border-t border-border pt-4">
-          {/* key={photos.length}: fuerza a remontar el picker (y descartar
-              sus previews) cada vez que la cantidad de fotos guardadas
-              cambia — si no, después de subir con éxito, el picker seguía
-              mostrando la preview de un archivo que el <input> real ya
-              había vaciado. */}
-          <PhotoPicker key={photos.length} name="photos" maxFiles={remainingSlots} />
+        <form
+          action={formAction}
+          onSubmit={submitKeepingValues(formAction)}
+          className="space-y-3 border-t border-border pt-4"
+        >
+          {/* La key remonta el picker cuando cambia el conjunto de fotos
+              guardadas: es lo que descarta los archivos ya enviados y sus
+              previews tras subir con éxito. Con un error el conjunto no
+              cambia y la selección se conserva, igual que al reordenar. */}
+          <PhotoPicker
+            key={photos.map((p) => p.id).sort().join()}
+            name="photos"
+            maxFiles={remainingSlots}
+          />
           {state.error && <p className="text-sm text-danger">{state.error}</p>}
           <Button type="submit" size="sm" variant="secondary" disabled={pending}>
             {pending ? "Subiendo..." : "Agregar fotos"}
