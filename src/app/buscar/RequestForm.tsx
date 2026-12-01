@@ -1,6 +1,6 @@
 "use client";
 
-import { useActionState, useState } from "react";
+import { startTransition, useActionState, useState, type FormEvent } from "react";
 import { createRequestAction, type CreateRequestState } from "./actions";
 import { visibleFieldsFor, type FieldKey } from "./propertyTypeFields";
 import { Field, inputBase } from "@/components/ui/Field";
@@ -33,8 +33,18 @@ export function RequestForm() {
   const visible = visibleFieldsFor(propertyType);
   const err = state.fieldErrors ?? {};
 
+  // Cuando React ejecuta `action`, al terminar vacía el formulario, también si
+  // el servidor devolvió errores y habría que volver a escribirlo todo.
+  // Enviándolo desde aquí los valores se conservan. `action` se mantiene para
+  // los envíos hechos antes de que cargue JavaScript.
+  function handleSubmit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    const data = new FormData(event.currentTarget);
+    startTransition(() => formAction(data));
+  }
+
   return (
-    <form action={formAction} className="space-y-6">
+    <form action={formAction} onSubmit={handleSubmit} className="space-y-6">
       <Card className="space-y-5 p-6">
         <h2 className="font-semibold">¿Qué estás buscando?</h2>
         <div className="grid gap-4 sm:grid-cols-2">
