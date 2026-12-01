@@ -12,6 +12,7 @@ import { Button } from "@/components/ui/Button";
 import { PROVINCIAS_ECUADOR } from "@/lib/ecuador";
 import { PROPERTY_TYPE_LABELS } from "@/lib/enums";
 import { MAX_IMAGES_PER_PROPERTY } from "@/lib/propertyPhotoRules";
+import { submitKeepingValues } from "@/lib/submitKeepingValues";
 import { PhotoPicker } from "./PhotoPicker";
 import type { OperationType, PropertyType } from "@/generated/prisma/enums";
 
@@ -46,7 +47,11 @@ export function PropertyForm({
   const err = state.fieldErrors ?? {};
 
   return (
-    <form action={formAction} className="space-y-6">
+    <form
+      action={formAction}
+      onSubmit={submitKeepingValues(formAction)}
+      className="space-y-6"
+    >
       <Card className="space-y-5 p-6">
         <h2 className="font-semibold">¿Qué ofreces?</h2>
         <div className="grid gap-4 sm:grid-cols-2">

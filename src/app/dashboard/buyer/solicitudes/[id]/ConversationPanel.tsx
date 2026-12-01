@@ -11,6 +11,7 @@ import { useConversationPolling } from "@/hooks/useConversationPolling";
 import { Button } from "@/components/ui/Button";
 import { inputBase } from "@/components/ui/Field";
 import { formatRelativeTime } from "@/lib/format";
+import { submitKeepingValues } from "@/lib/submitKeepingValues";
 
 type MessagesPage = Awaited<ReturnType<typeof listConversationMessagesAction>>;
 type ConversationMessage = MessagesPage["messages"][number];
@@ -157,6 +158,7 @@ export function ConversationPanel({
           <form
             ref={formRef}
             action={formAction}
+            onSubmit={submitKeepingValues(formAction)}
             className="mt-3 flex items-start gap-2"
           >
             <input
