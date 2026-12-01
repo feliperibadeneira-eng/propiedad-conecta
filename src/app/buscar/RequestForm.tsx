@@ -102,13 +102,15 @@ export function RequestForm() {
 
       <Card className="space-y-5 p-6">
         <h2 className="font-semibold">Presupuesto (USD)</h2>
+        {/* step también valida: el navegador rechaza lo que no sea múltiplo,
+            así que debe admitir cualquier monto entero (p. ej. un alquiler de 350). */}
         <div className="grid gap-4 sm:grid-cols-2">
           <Field label="Precio mínimo" error={err.priceMin}>
             <input
               name="priceMin"
               type="number"
               min={0}
-              step={1000}
+              step={1}
               className={inputBase}
               placeholder="120000"
               required
@@ -119,7 +121,7 @@ export function RequestForm() {
               name="priceMax"
               type="number"
               min={0}
-              step={1000}
+              step={1}
               className={inputBase}
               placeholder="160000"
               required
