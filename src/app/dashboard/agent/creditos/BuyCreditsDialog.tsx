@@ -103,13 +103,14 @@ export function BuyCreditsDialog({
               <input
                 name="receipt"
                 type="file"
-                accept="image/*"
+                accept="image/jpeg,image/png,image/webp"
                 required
                 className="block w-full text-sm text-muted file:mr-3 file:rounded-none file:border-0 file:bg-surface-hover file:px-3.5 file:py-2 file:text-sm file:font-medium file:text-foreground"
               />
               <p className="mt-1 text-xs text-muted-2">
                 Sube una captura o foto del comprobante de pago (PayPhone o
-                Deuna). Es obligatorio para enviar la solicitud.
+                Deuna) en JPG, PNG o WebP. Es obligatorio para enviar la
+                solicitud.
               </p>
             </div>
 
