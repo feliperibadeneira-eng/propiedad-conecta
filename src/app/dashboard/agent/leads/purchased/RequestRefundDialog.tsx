@@ -6,6 +6,7 @@ import { Button } from "@/components/ui/Button";
 import { dialogClasses } from "@/components/ui/Modal";
 import { inputBase } from "@/components/ui/Field";
 import { REFUND_CATEGORY_LABELS } from "@/lib/enums";
+import { submitKeepingValues } from "@/lib/submitKeepingValues";
 
 const initialState: RequestRefundState = {};
 
@@ -34,7 +35,11 @@ export function RequestRefundDialog({
         Solicitar devolución
       </Button>
       <dialog ref={dialogRef} className={dialogClasses("md")}>
-        <form action={formAction} className="p-5">
+        <form
+          action={formAction}
+          onSubmit={submitKeepingValues(formAction)}
+          className="p-5"
+        >
           <h3 className="font-semibold">Solicitar devolución del crédito</h3>
           <p className="mt-1 text-sm text-muted">
             Un administrador revisa cada solicitud antes de acreditar el

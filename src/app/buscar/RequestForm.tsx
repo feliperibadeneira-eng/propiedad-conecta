@@ -11,6 +11,7 @@ import {
   PROPERTY_TYPE_LABELS,
   CONTACT_PREFERENCE_LABELS,
 } from "@/lib/enums";
+import { submitKeepingValues } from "@/lib/submitKeepingValues";
 import type { PropertyType } from "@/generated/prisma/enums";
 
 const initialState: CreateRequestState = {};
@@ -34,7 +35,11 @@ export function RequestForm() {
   const err = state.fieldErrors ?? {};
 
   return (
-    <form action={formAction} className="space-y-6">
+    <form
+      action={formAction}
+      onSubmit={submitKeepingValues(formAction)}
+      className="space-y-6"
+    >
       <Card className="space-y-5 p-6">
         <h2 className="font-semibold">¿Qué estás buscando?</h2>
         <div className="grid gap-4 sm:grid-cols-2">
@@ -102,13 +107,15 @@ export function RequestForm() {
 
       <Card className="space-y-5 p-6">
         <h2 className="font-semibold">Presupuesto (USD)</h2>
+        {/* step también valida: el navegador rechaza lo que no sea múltiplo,
+            así que debe admitir cualquier monto entero (p. ej. un alquiler de 350). */}
         <div className="grid gap-4 sm:grid-cols-2">
           <Field label="Precio mínimo" error={err.priceMin}>
             <input
               name="priceMin"
               type="number"
               min={0}
-              step={1000}
+              step={1}
               className={inputBase}
               placeholder="120000"
               required
@@ -119,7 +126,7 @@ export function RequestForm() {
               name="priceMax"
               type="number"
               min={0}
-              step={1000}
+              step={1}
               className={inputBase}
               placeholder="160000"
               required

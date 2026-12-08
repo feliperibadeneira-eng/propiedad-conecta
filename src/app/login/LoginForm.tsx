@@ -5,6 +5,7 @@ import Link from "next/link";
 import { loginAction, type LoginState } from "./actions";
 import { Field, inputBase } from "@/components/ui/Field";
 import { Button } from "@/components/ui/Button";
+import { submitKeepingValues } from "@/lib/submitKeepingValues";
 
 const initialState: LoginState = {};
 
@@ -12,7 +13,11 @@ export function LoginForm() {
   const [state, formAction, pending] = useActionState(loginAction, initialState);
 
   return (
-    <form action={formAction} className="mt-6 space-y-4">
+    <form
+      action={formAction}
+      onSubmit={submitKeepingValues(formAction)}
+      className="mt-6 space-y-4"
+    >
       <Field label="Email">
         <input name="email" type="email" required className={inputBase} />
       </Field>
