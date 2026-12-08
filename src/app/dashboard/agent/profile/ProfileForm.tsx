@@ -1,12 +1,13 @@
 "use client";
 
-import { useActionState } from "react";
+import { useActionState, useEffect, useRef } from "react";
 import { updateProfileAction, type ProfileState } from "./actions";
 import { Field, inputBase } from "@/components/ui/Field";
 import { Card } from "@/components/ui/Card";
 import { Button } from "@/components/ui/Button";
 import { PROPERTY_TYPE_LABELS } from "@/lib/enums";
 import type { PropertyType } from "@/generated/prisma/enums";
+import { submitKeepingValues } from "@/lib/submitKeepingValues";
 
 const initialState: ProfileState = {};
 
@@ -29,9 +30,22 @@ export function ProfileForm({
     updateProfileAction,
     initialState,
   );
+  const formRef = useRef<HTMLFormElement>(null);
+
+  // El envío no vacía el formulario, para no perder los cambios si hay un
+  // error. Tras guardar sí hay que reiniciarlo: así muestra los valores tal
+  // como quedaron en el servidor (por ejemplo, las zonas ya depuradas).
+  useEffect(() => {
+    if (state.success) formRef.current?.reset();
+  }, [state]);
 
   return (
-    <form action={formAction} className="space-y-5">
+    <form
+      ref={formRef}
+      action={formAction}
+      onSubmit={submitKeepingValues(formAction)}
+      className="space-y-5"
+    >
       <Card className="grid gap-4 p-6 sm:grid-cols-2">
         <Field label="Nombre">
           <input name="name" defaultValue={defaults.name} required className={inputBase} />

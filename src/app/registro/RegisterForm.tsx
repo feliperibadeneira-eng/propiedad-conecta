@@ -4,6 +4,7 @@ import { useActionState } from "react";
 import { registerBuyerAction, type BuyerRegisterState } from "./actions";
 import { Field, inputBase } from "@/components/ui/Field";
 import { Button } from "@/components/ui/Button";
+import { submitKeepingValues } from "@/lib/submitKeepingValues";
 
 const initialState: BuyerRegisterState = {};
 
@@ -14,7 +15,11 @@ export function RegisterForm() {
   );
 
   return (
-    <form action={formAction} className="mt-6 space-y-4">
+    <form
+      action={formAction}
+      onSubmit={submitKeepingValues(formAction)}
+      className="mt-6 space-y-4"
+    >
       <div className="grid gap-4 sm:grid-cols-2">
         <Field label="Nombre">
           <input name="firstName" required className={inputBase} />

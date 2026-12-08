@@ -5,6 +5,7 @@ import { submitCreditPurchaseAction, type SubmitPurchaseState } from "./actions"
 import { Button, buttonClasses } from "@/components/ui/Button";
 import { dialogClasses } from "@/components/ui/Modal";
 import { formatUSD } from "@/lib/format";
+import { submitKeepingValues } from "@/lib/submitKeepingValues";
 import type { CreditPackageType } from "@/generated/prisma/enums";
 
 const initialState: SubmitPurchaseState = {};
@@ -58,7 +59,12 @@ export function BuyCreditsDialog({
             </Button>
           </div>
         ) : (
-          <form action={formAction} className="p-6" encType="multipart/form-data">
+          <form
+            action={formAction}
+            onSubmit={submitKeepingValues(formAction)}
+            className="p-6"
+            encType="multipart/form-data"
+          >
             <h2 className="text-lg font-bold">Completa tu pago</h2>
             <div className="mt-3 flex items-center justify-between bg-surface-hover px-4 py-3">
               <span className="text-sm text-muted">
