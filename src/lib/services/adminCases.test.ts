@@ -9,12 +9,18 @@ import { prisma } from "../db";
 import { hashPassword } from "../password";
 import { purchaseWithCredits, requestRefund } from "./purchase";
 import {
+  listMessagesForAgent,
+  listMessagesForBuyer,
+  pollMessagesForAgent,
+  pollMessagesForBuyer,
   sendPropertyShareMessage,
   sendTextMessageAsAgent,
   sendTextMessageAsBuyer,
   countUnreadMessagesForAgent,
 } from "./conversation";
 import { createProperty, updateProperty } from "./properties";
+import { Prisma } from "@/generated/prisma/client";
+import { parsePropertySnapshot } from "@/lib/propertySnapshot";
 import {
   ADMIN_CHAT_VIEWED,
   AdminCaseError,
@@ -550,31 +556,47 @@ test("si todo es posterior a la solicitud, la marca queda en la página que cont
   assert.equal(lastData!.refundMarker.beforeMessageId, first.id);
 });
 
-async function shareOne(c: Case) {
-  const property = await createProperty(c.agentProfile.id, {
-    operationType: "COMPRAR",
-    propertyType: "DEPARTAMENTO",
-    title: "Departamento original",
-    price: 120000,
-    provincia: "Pichincha",
-    ciudad: "Quito",
-    squareMeters: 90,
-  });
-  await new Promise((r) => setTimeout(r, 20)); // la fecha del mensaje queda claramente después de crearla
+const BASE_PROPERTY = {
+  operationType: "COMPRAR",
+  propertyType: "DEPARTAMENTO",
+  title: "Departamento original",
+  price: 120000,
+  provincia: "Pichincha",
+  ciudad: "Quito",
+  squareMeters: 90,
+} as const;
+
+const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+
+// Comparte una propiedad nueva. Con `legacy` borra la copia del mensaje: así
+// queda como los mensajes anteriores a que se guardaran copias.
+async function shareOne(c: Case, options: { legacy?: boolean; photos?: number } = {}) {
+  const property = await createProperty(c.agentProfile.id, BASE_PROPERTY);
+  for (let i = 0; i < (options.photos ?? 0); i++) {
+    await prisma.propertyImage.create({
+      data: { propertyId: property.id, data: Buffer.from(`foto-${i}`), mimeType: "image/png", isPrimary: i === 0, sortOrder: i },
+    });
+  }
+  await sleep(20); // la fecha del mensaje queda claramente después de crearla
   const message = await sendPropertyShareMessage({
     agentUserId: c.agentUser.id,
     agentProfileId: c.agentProfile.id,
     leadPurchaseId: c.purchase.id,
     propertyId: property.id,
   });
-  await new Promise((r) => setTimeout(r, 20));
+  if (options.legacy) {
+    await prisma.conversationMessage.update({ where: { id: message.id }, data: { propertySnapshot: Prisma.DbNull } });
+  }
+  await sleep(20);
   return { property, message };
 }
 
-test("una propiedad compartida que no cambió no lleva aviso", async () => {
+const EDITED = { ...BASE_PROPERTY, title: "Departamento distinto", price: 90000 };
+
+test("sin copia: una propiedad compartida que no cambió no lleva aviso", async () => {
   const admin = await makeUser("ADMIN");
   const c = await makeCase();
-  const { message } = await shareOne(c);
+  const { message } = await shareOne(c, { legacy: true });
   await sendAs(c, "buyer", "Gracias");
   const refund = await openRefund(c);
 
@@ -584,21 +606,13 @@ test("una propiedad compartida que no cambió no lleva aviso", async () => {
   assert.ok(data.messages.some((m) => m.id === message.id));
 });
 
-test("si el agente edita una propiedad después de compartirla, el administrador ve la fecha del cambio", async () => {
+test("sin copia: si el agente edita la propiedad después de compartirla, el administrador ve la fecha del cambio", async () => {
   const admin = await makeUser("ADMIN");
   const c = await makeCase();
-  const { property, message } = await shareOne(c);
+  const { property, message } = await shareOne(c, { legacy: true });
   const refund = await openRefund(c);
 
-  const edited = await updateProperty(c.agentProfile.id, property.id, {
-    operationType: "COMPRAR",
-    propertyType: "DEPARTAMENTO",
-    title: "Departamento distinto",
-    price: 90000,
-    provincia: "Pichincha",
-    ciudad: "Quito",
-    squareMeters: 90,
-  });
+  const edited = await updateProperty(c.agentProfile.id, property.id, EDITED);
 
   const data = await getRefundCaseForAdmin({ adminUserId: admin.id, refundRequestId: refund.id });
   const shown = data.messages.find((m) => m.id === message.id)!;
@@ -606,15 +620,183 @@ test("si el agente edita una propiedad después de compartirla, el administrador
   assert.ok(shown.propertyModifiedAfterShareAt!.getTime() > shown.createdAt.getTime());
 });
 
-test("pausar la propiedad después de compartirla también se avisa", async () => {
+test("sin copia: pausar la propiedad después de compartirla también se avisa", async () => {
   const admin = await makeUser("ADMIN");
   const c = await makeCase();
-  const { property, message } = await shareOne(c);
+  const { property, message } = await shareOne(c, { legacy: true });
   const refund = await openRefund(c);
   await prisma.property.update({ where: { id: property.id }, data: { status: "PAUSADA" } });
 
   const data = await getRefundCaseForAdmin({ adminUserId: admin.id, refundRequestId: refund.id });
   assert.ok(data.messages.find((m) => m.id === message.id)!.propertyModifiedAfterShareAt);
+});
+
+// ---------- Integridad: copia de la propiedad al compartirla ----------
+
+async function shownShare(c: Case, adminId: string, refundId: string, messageId: string) {
+  const data = await getRefundCaseForAdmin({ adminUserId: adminId, refundRequestId: refundId });
+  return data.messages.find((m) => m.id === messageId)!;
+}
+
+test("al compartir una propiedad el mensaje guarda una copia con los datos de ese momento", async () => {
+  const c = await makeCase();
+  const { property, message } = await shareOne(c, { photos: 2 });
+
+  const stored = await prisma.conversationMessage.findUniqueOrThrow({ where: { id: message.id } });
+  const snap = parsePropertySnapshot(stored.propertySnapshot);
+  assert.ok(snap, "la copia existe y tiene la forma esperada");
+  assert.equal(snap.propertyId, property.id);
+  assert.equal(snap.title, "Departamento original");
+  assert.equal(snap.price, "120000.00");
+  assert.equal(snap.status, "DISPONIBLE");
+  assert.equal(snap.ciudad, "Quito");
+  assert.equal(snap.photoCount, 2);
+  assert.ok(snap.primaryPhotoId);
+  assert.ok(Math.abs(new Date(snap.capturedAt).getTime() - stored.createdAt.getTime()) < 5000, "se tomó al crear el mensaje");
+});
+
+test("los mensajes de texto no llevan copia", async () => {
+  const c = await makeCase();
+  const text = await sendAs(c, "buyer", "Hola");
+  const stored = await prisma.conversationMessage.findUniqueOrThrow({ where: { id: text.id } });
+  assert.equal(stored.propertySnapshot, null);
+});
+
+test("la copia guardada no cambia cuando el agente edita la propiedad", async () => {
+  const c = await makeCase();
+  const { property, message } = await shareOne(c);
+  const before = await prisma.conversationMessage.findUniqueOrThrow({ where: { id: message.id } });
+
+  await updateProperty(c.agentProfile.id, property.id, EDITED);
+  await prisma.property.update({ where: { id: property.id }, data: { status: "CERRADA" } });
+
+  const after = await prisma.conversationMessage.findUniqueOrThrow({ where: { id: message.id } });
+  assert.deepEqual(after.propertySnapshot, before.propertySnapshot);
+});
+
+test("el administrador ve la propiedad como se compartió y qué cambió después", async () => {
+  const admin = await makeUser("ADMIN");
+  const c = await makeCase();
+  const { property, message } = await shareOne(c);
+  const refund = await openRefund(c);
+
+  // Sin editar: la copia, sin diferencias ni aviso.
+  let shown = await shownShare(c, admin.id, refund.id, message.id);
+  assert.equal(shown.sharedProperty?.source, "snapshot");
+  assert.equal(shown.sharedProperty?.title, "Departamento original");
+  assert.deepEqual(shown.sharedProperty?.changes, []);
+  assert.equal(shown.propertyModifiedAfterShareAt, null);
+
+  // El agente la edita y la pausa: el administrador sigue viendo lo compartido.
+  await updateProperty(c.agentProfile.id, property.id, EDITED);
+  await prisma.property.update({ where: { id: property.id }, data: { status: "PAUSADA" } });
+
+  shown = await shownShare(c, admin.id, refund.id, message.id);
+  assert.equal(shown.sharedProperty?.source, "snapshot");
+  assert.equal(shown.sharedProperty?.title, "Departamento original", "no se ve el título nuevo");
+  assert.equal(shown.sharedProperty?.price, "120000.00", "no se ve el precio nuevo");
+  assert.deepEqual(
+    shown.sharedProperty?.changes.map((x) => x.label),
+    ["Título", "Precio", "Estado"],
+  );
+  assert.equal(shown.sharedProperty?.propertyGone, false);
+});
+
+test("borrar una foto después de compartir se detecta", async () => {
+  const admin = await makeUser("ADMIN");
+  const c = await makeCase();
+  const { property, message } = await shareOne(c, { photos: 3 });
+  const refund = await openRefund(c);
+  const victim = await prisma.propertyImage.findFirstOrThrow({ where: { propertyId: property.id, isPrimary: false } });
+  await prisma.propertyImage.delete({ where: { id: victim.id } });
+
+  const shown = await shownShare(c, admin.id, refund.id, message.id);
+  assert.deepEqual(shown.sharedProperty?.changes, [{ label: "Fotos", before: "3", after: "2" }]);
+});
+
+test("compartir la misma propiedad otra vez guarda una copia nueva y no toca la anterior", async () => {
+  const admin = await makeUser("ADMIN");
+  const c = await makeCase();
+  const { property, message: first } = await shareOne(c);
+  await updateProperty(c.agentProfile.id, property.id, EDITED);
+  await sleep(20);
+  const second = await sendPropertyShareMessage({
+    agentUserId: c.agentUser.id,
+    agentProfileId: c.agentProfile.id,
+    leadPurchaseId: c.purchase.id,
+    propertyId: property.id,
+  });
+  const refund = await openRefund(c);
+
+  const a = await shownShare(c, admin.id, refund.id, first.id);
+  const b = await shownShare(c, admin.id, refund.id, second.id);
+  assert.equal(a.sharedProperty?.title, "Departamento original", "el primer mensaje conserva lo que se compartió entonces");
+  assert.equal(b.sharedProperty?.title, "Departamento distinto", "el segundo, lo que se compartió la segunda vez");
+  assert.deepEqual(b.sharedProperty?.changes, []);
+  assert.deepEqual(a.sharedProperty?.changes.map((x) => x.label), ["Título", "Precio"]);
+});
+
+test("si la propiedad se borró, la copia sigue a la vista", async () => {
+  const admin = await makeUser("ADMIN");
+  const c = await makeCase();
+  const { property, message } = await shareOne(c);
+  const refund = await openRefund(c);
+  await prisma.property.delete({ where: { id: property.id } });
+
+  const shown = await shownShare(c, admin.id, refund.id, message.id);
+  assert.equal(shown.sharedProperty?.source, "snapshot");
+  assert.equal(shown.sharedProperty?.title, "Departamento original");
+  assert.equal(shown.sharedProperty?.propertyGone, true);
+});
+
+test("un mensaje anterior a las copias se muestra con los datos de hoy y se identifica como tal", async () => {
+  const admin = await makeUser("ADMIN");
+  const c = await makeCase();
+  const { message } = await shareOne(c, { legacy: true });
+  const refund = await openRefund(c);
+
+  const shown = await shownShare(c, admin.id, refund.id, message.id);
+  assert.equal(shown.sharedProperty?.source, "current");
+  assert.equal(shown.sharedProperty?.capturedAt, null);
+  assert.equal(shown.sharedProperty?.title, "Departamento original");
+});
+
+test("una copia ilegible se trata como mensaje sin copia, sin romper la pantalla", async () => {
+  const admin = await makeUser("ADMIN");
+  const c = await makeCase();
+  const { message } = await shareOne(c);
+  await prisma.conversationMessage.update({
+    where: { id: message.id },
+    data: { propertySnapshot: { version: 99, algo: "raro" } },
+  });
+  const refund = await openRefund(c);
+
+  const shown = await shownShare(c, admin.id, refund.id, message.id);
+  assert.equal(shown.sharedProperty?.source, "current");
+});
+
+test("la copia no sale hacia las partes: ni al enviar, ni al listar, ni al sondear", async () => {
+  const c = await makeCase();
+  const { property, message } = await shareOne(c, { photos: 1 });
+
+  assert.equal("propertySnapshot" in message, false, "lo que recibe el agente al compartir");
+
+  const agentPage = await listMessagesForAgent(c.agentProfile.id, c.purchase.id);
+  const buyerPage = await listMessagesForBuyer(c.buyerProfile.id, c.purchase.id);
+  for (const page of [agentPage, buyerPage]) {
+    assert.ok(page.messages.length > 0);
+    for (const m of page.messages) assert.equal("propertySnapshot" in m, false);
+  }
+
+  const after = { createdAt: new Date(message.createdAt.getTime() - 1000), id: "00000000-0000-0000-0000-000000000000" };
+  for (const polled of [
+    await pollMessagesForAgent(c.agentProfile.id, c.agentUser.id, c.purchase.id, after),
+    await pollMessagesForBuyer(c.buyerProfile.id, c.buyerUser.id, c.purchase.id, after),
+  ]) {
+    assert.ok(polled.messages.some((m) => m.id === message.id));
+    for (const m of polled.messages) assert.equal("propertySnapshot" in m, false);
+  }
+  assert.ok(property.id);
 });
 
 test("el comentario que el agente escribe al compartir una propiedad llega al administrador", async () => {

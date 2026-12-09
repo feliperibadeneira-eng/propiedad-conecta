@@ -388,12 +388,18 @@ rol `ADMIN`: eso no demuestra que puedas entrar con ella.
   - [ ] El aviso «Si se solicita una devolución de este lead, el equipo de
         administración puede revisar esta conversación.» aparece en el chat del
         agente y en el del comprador.
-- [ ] Revisión fiel del chat para el administrador (sin migración: no hace falta
-      `deploy:authorize`). Con un caso de prueba:
+- [ ] Revisión fiel del chat para el administrador (esta entrega **sí lleva
+      migración**: antes de fusionar hace falta `npm run deploy:authorize --
+      <migración>`; ver «Migraciones en producción»). Con un caso de prueba:
   - [ ] En el caso, la línea «Aquí se solicitó la devolución» separa lo anterior
         de lo posterior e indica cuántos mensajes hay después.
-  - [ ] Si el agente edita una propiedad después de compartirla, el caso lo avisa
-        con la fecha del último cambio.
+  - [ ] Si el agente comparte una propiedad **después** del despliegue, el caso la
+        muestra con los datos de ese momento («Datos guardados al compartirse»);
+        si luego la edita (título, precio, estado) o borra una foto, el caso
+        indica qué cambió, con el valor de antes y el de ahora.
+  - [ ] Los mensajes de propiedad anteriores al despliegue dicen «Mensaje
+        anterior a que se guardaran copias de lo compartido», con los datos de
+        hoy y, si la propiedad cambió después, la fecha del último cambio.
   - [ ] El comentario que el agente escribe al compartir una propiedad se ve en
         el caso.
 
