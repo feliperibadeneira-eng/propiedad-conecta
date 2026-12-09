@@ -8,7 +8,7 @@
     "start": "next start",
     "lint": "eslint",
     "typecheck": "tsc --noEmit",
-    "test": "node --import tsx --test --test-concurrency=1 $(find src -name '*.test.ts' | sort)",
+    "test": "node --import tsx scripts/run-tests.mjs",
     "postinstall": "prisma generate",
     "db:start": "prisma dev --name propiedad-conecta --detach",
     "db:push": "tsx scripts/db.ts db push",

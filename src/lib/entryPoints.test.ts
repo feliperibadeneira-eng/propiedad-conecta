@@ -22,7 +22,7 @@ test("los scripts de npm son exactamente los revisados", () => {
     "deploy:keygen": "tsx scripts/deploy-keygen.ts",
     "deploy:authorize": "tsx scripts/authorize-deploy.ts",
     // Pruebas: se niegan a usar una base que no sea local.
-    test: "node --import tsx --test --test-concurrency=1 $(find src -name '*.test.ts' | sort)",
+    test: "node --import tsx scripts/run-tests.mjs",
     // Locales y verificados.
     "db:push": "tsx scripts/db.ts db push",
     "db:migrate": "tsx scripts/db.ts migrate dev",
@@ -61,6 +61,8 @@ test("los scripts del repositorio son los revisados", () => {
     "deploy-keygen.ts",
     "deploy-migrations.ts",
     "prisma-guard.ts",
+    // Solo lanza las pruebas; no abre la base.
+    "run-tests.mjs",
   ]);
   assert.deepEqual(
     readdirSync("prisma")
