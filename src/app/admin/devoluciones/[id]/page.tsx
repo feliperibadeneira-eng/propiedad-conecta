@@ -1,0 +1,238 @@
+import Link from "next/link";
+import { notFound } from "next/navigation";
+import { requireAdmin } from "@/lib/auth";
+import {
+  AdminCaseError,
+  encodeCaseCursor,
+  getRefundCaseForAdmin,
+  parseCaseCursor,
+} from "@/lib/services/adminCases";
+import { DashboardHeader } from "@/components/DashboardHeader";
+import { Card } from "@/components/ui/Card";
+import { Badge } from "@/components/ui/Badge";
+import { formatDateTime, formatUSD } from "@/lib/format";
+import {
+  CONTACT_METHOD_LABELS,
+  CONTACT_REVEAL_DIRECTION_LABELS,
+  CONTACT_REVEAL_PATH_LABELS,
+  LEAD_PURCHASE_STATUS_LABELS,
+  PROPERTY_TYPE_LABELS,
+  REFUND_CATEGORY_LABELS,
+  REFUND_REQUEST_STATUS_LABELS,
+} from "@/lib/enums";
+import { adminNavLinks } from "../../nav";
+
+// Cada visita se registra en la auditoría: nunca debe servirse desde una caché.
+export const dynamic = "force-dynamic";
+
+const STATUS_TONE = {
+  PENDING: "warning",
+  APPROVED: "success",
+  REJECTED: "neutral",
+} as const;
+
+const ROLE_LABELS: Record<string, string> = {
+  AGENT: "Agente",
+  BUYER: "Usuario",
+  ADMIN: "Administración",
+};
+
+function leadStatusLabel(value: string): string {
+  return (LEAD_PURCHASE_STATUS_LABELS as Record<string, string>)[value] ?? value;
+}
+
+export default async function AdminRefundCasePage({
+  params,
+  searchParams,
+}: {
+  params: Promise<{ id: string }>;
+  searchParams: Promise<{ antes?: string }>;
+}) {
+  const [{ id }, { antes }] = await Promise.all([params, searchParams]);
+  const user = await requireAdmin();
+
+  let cursor;
+  try {
+    cursor = parseCaseCursor(antes);
+  } catch (e) {
+    if (e instanceof AdminCaseError) notFound();
+    throw e;
+  }
+
+  // El servicio vuelve a comprobar el rol, entrega solo lo de este caso y
+  // registra el acceso en la misma transacción.
+  let data;
+  try {
+    data = await getRefundCaseForAdmin({ adminUserId: user.id, refundRequestId: id, cursor });
+  } catch (e) {
+    if (e instanceof AdminCaseError) notFound();
+    throw e;
+  }
+
+  const { refund, lead } = data;
+  const backHref = `/admin/devoluciones#devolucion-${refund.id}`;
+
+  return (
+    <>
+      <DashboardHeader userName={user.name} links={await adminNavLinks()} />
+      <main className="mx-auto w-full max-w-4xl flex-1 px-4 py-8">
+        <Link href={backHref} className="text-sm text-accent hover:underline">
+          ← Volver a la solicitud
+        </Link>
+        <h1 className="mt-3 text-2xl font-bold tracking-tight">
+          Caso de devolución · Lead #{lead.id.slice(0, 8).toUpperCase()}
+        </h1>
+        <p className="mt-1 text-sm text-muted">
+          Vista de solo lectura para revisar el caso. No cambia lo que ven las partes
+          (los mensajes no se marcan como leídos) y esta consulta queda registrada
+          con tu usuario, la fecha y la hora.
+        </p>
+
+        <Card className="mt-6 p-5">
+          <div className="flex flex-wrap items-start justify-between gap-3">
+            <div>
+              <p className="font-semibold">
+                {PROPERTY_TYPE_LABELS[lead.request.propertyType]} en {lead.request.ciudad}
+                {lead.request.sector ? ` · ${lead.request.sector}` : ""}
+              </p>
+              <p className="text-sm text-muted">
+                Agente: {lead.agent.name} · Usuario: {lead.buyer.name}
+              </p>
+              <p className="mt-1 text-xs text-muted-2">
+                Lead {LEAD_PURCHASE_STATUS_LABELS[lead.status].toLowerCase()} · comprado el{" "}
+                {formatDateTime(lead.purchasedAt)}
+              </p>
+            </div>
+            <Badge tone={STATUS_TONE[refund.status]}>
+              {REFUND_REQUEST_STATUS_LABELS[refund.status]}
+            </Badge>
+          </div>
+          <p className="mt-3 text-xs text-muted-2">
+            Solicitada el {formatDateTime(refund.requestedAt)} por {refund.requestedBy.name} ·
+            Motivo: {REFUND_CATEGORY_LABELS[refund.category]}
+          </p>
+          <p className="mt-2 text-sm text-foreground">{refund.reason}</p>
+          {refund.evidence && (
+            <p className="mt-1 text-sm text-muted">Evidencia: {refund.evidence}</p>
+          )}
+          {refund.status !== "PENDING" && (
+            <p className="mt-3 text-xs text-muted-2">
+              Decidida el {refund.decidedAt ? formatDateTime(refund.decidedAt) : "—"}
+              {refund.decidedBy ? ` por ${refund.decidedBy.name}` : ""}
+              {refund.decisionReason ? ` · Motivo de la decisión: ${refund.decisionReason}` : ""}
+            </p>
+          )}
+        </Card>
+
+        <Card className="mt-6 p-5">
+          <h2 className="font-semibold">Conversación</h2>
+          {!data.hasConversation ? (
+            <p className="mt-3 text-sm text-muted-2">Este lead no tiene una conversación.</p>
+          ) : (
+            <>
+              {antes && (
+                <p className="mt-2 text-xs text-muted-2">
+                  Estás viendo mensajes anteriores.{" "}
+                  <Link href={`/admin/devoluciones/${refund.id}`} className="text-accent hover:underline">
+                    Ir a los más recientes
+                  </Link>
+                </p>
+              )}
+              {data.olderCursor && (
+                <p className="mt-3 text-sm">
+                  <Link
+                    href={`/admin/devoluciones/${refund.id}?antes=${encodeCaseCursor(data.olderCursor)}`}
+                    prefetch={false}
+                    className="text-accent hover:underline"
+                  >
+                    Ver mensajes anteriores
+                  </Link>
+                </p>
+              )}
+              {data.messages.length === 0 ? (
+                <p className="mt-3 text-sm text-muted-2">Todavía no hay mensajes.</p>
+              ) : (
+                <div className="mt-4 flex flex-col gap-3">
+                  {data.messages.map((m) => {
+                    const fromAgent = m.sender.role === "AGENT";
+                    return (
+                      <div key={m.id} className={`flex ${fromAgent ? "justify-start" : "justify-end"}`}>
+                        <div
+                          className={`max-w-[80%] px-3.5 py-2.5 text-sm ${
+                            fromAgent ? "bg-surface-hover text-foreground" : "bg-accent text-accent-foreground"
+                          }`}
+                        >
+                          <p className="text-xs font-medium opacity-80">
+                            {m.sender.name} · {ROLE_LABELS[m.sender.role] ?? m.sender.role}
+                          </p>
+                          <p className="whitespace-pre-wrap break-words">
+                            {m.type === "TEXT"
+                              ? m.body
+                              : m.propertyShare?.property
+                                ? `Compartió la propiedad «${m.propertyShare.property.title}» (${formatUSD(
+                                    m.propertyShare.property.price,
+                                  )}, ${m.propertyShare.property.ciudad}).`
+                                : "Compartió una propiedad que ya no está disponible."}
+                          </p>
+                          <p className="mt-1 text-[11px] opacity-70">{formatDateTime(m.createdAt)}</p>
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+            </>
+          )}
+        </Card>
+
+        <Card className="mt-6 p-5">
+          <h2 className="font-semibold">Historial de estados del lead</h2>
+          {data.statusHistory.length === 0 ? (
+            <p className="mt-3 text-sm text-muted-2">No hay cambios de estado registrados.</p>
+          ) : (
+            <ul className="mt-3 space-y-2 text-sm">
+              {data.statusHistory.map((h) => (
+                <li key={h.id} className="border-b border-border pb-2 last:border-b-0">
+                  <span className="font-medium">
+                    {leadStatusLabel(h.fromStatus)} → {leadStatusLabel(h.toStatus)}
+                  </span>
+                  <span className="text-muted-2">
+                    {" "}
+                    · {formatDateTime(h.createdAt)}
+                    {h.changedBy
+                      ? ` · ${h.changedBy.name} (${ROLE_LABELS[h.changedBy.role] ?? h.changedBy.role})`
+                      : ""}
+                  </span>
+                  {h.reason && <p className="mt-0.5 text-muted">Motivo: {h.reason}</p>}
+                </li>
+              ))}
+            </ul>
+          )}
+        </Card>
+
+        <Card className="mt-6 p-5">
+          <h2 className="font-semibold">Contactos revelados</h2>
+          {data.contactReveals.length === 0 ? (
+            <p className="mt-3 text-sm text-muted-2">Todavía no se reveló ningún contacto.</p>
+          ) : (
+            <ul className="mt-3 space-y-2 text-sm">
+              {data.contactReveals.map((r) => (
+                <li key={r.id} className="border-b border-border pb-2 last:border-b-0">
+                  <span className="font-medium">{CONTACT_METHOD_LABELS[r.method]}</span>
+                  <span className="text-muted-2">
+                    {" "}
+                    · {formatDateTime(r.revealedAt)} · {r.revealedBy.name} (
+                    {ROLE_LABELS[r.revealedBy.role] ?? r.revealedBy.role})
+                  </span>
+                  <p className="mt-0.5 text-muted">
+                    {CONTACT_REVEAL_DIRECTION_LABELS[r.direction]} · {CONTACT_REVEAL_PATH_LABELS[r.path]}
+                  </p>
+                </li>
+              ))}
+            </ul>
+          )}
+        </Card>
+      </main>
+    </>
+  );
+}

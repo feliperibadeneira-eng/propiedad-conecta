@@ -13,6 +13,7 @@ import { Button } from "@/components/ui/Button";
 import { inputBase } from "@/components/ui/Field";
 import { formatRelativeTime } from "@/lib/format";
 import { submitKeepingValues } from "@/lib/submitKeepingValues";
+import { CHAT_REVIEW_NOTICE } from "@/lib/chatNotice";
 
 type MessagesPage = Awaited<ReturnType<typeof listConversationMessagesAction>>;
 type ConversationMessage = MessagesPage["messages"][number];
@@ -90,6 +91,7 @@ export function ChatPanel({
   return (
     <Card className="mt-6 p-6">
       <h2 className="font-semibold">Chat</h2>
+      <p className="mt-1 text-xs text-muted-2">{CHAT_REVIEW_NOTICE}</p>
 
       <div ref={listRef} className="mt-4 flex max-h-96 flex-col gap-3 overflow-y-auto">
         {messages.length === 0 ? (

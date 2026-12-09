@@ -1,3 +1,4 @@
+import Link from "next/link";
 import { requireAdmin } from "@/lib/auth";
 import { listRefundRequests } from "@/lib/services/admin";
 import { isAuditComplete, type RefundAuditChecklist } from "@/lib/services/purchase";
@@ -66,7 +67,7 @@ export default async function AdminRefundsPage() {
               const auditCompleted = Boolean(r.audit?.completedAt);
               const checklistSatisfied = r.audit ? isAuditComplete(r.audit) : false;
               return (
-              <Card key={r.id} className="p-5">
+              <Card key={r.id} id={`devolucion-${r.id}`} className="p-5">
                 <div className="flex flex-wrap items-start justify-between gap-3">
                   <div>
                     <p className="text-xs text-muted-2">
@@ -94,6 +95,18 @@ export default async function AdminRefundsPage() {
                 {r.evidence && (
                   <p className="mt-1 text-sm text-muted">Evidencia: {r.evidence}</p>
                 )}
+
+                {/* prefetch apagado: cada visita al expediente queda registrada
+                    en la auditoría y no debe dispararla el navegador por su cuenta. */}
+                <p className="mt-3 text-sm">
+                  <Link
+                    href={`/admin/devoluciones/${r.id}`}
+                    prefetch={false}
+                    className="text-accent hover:underline"
+                  >
+                    Ver conversación y expediente →
+                  </Link>
+                </p>
 
                 <div className="mt-3">
                   <p className="text-sm font-semibold">Archivos de evidencia</p>

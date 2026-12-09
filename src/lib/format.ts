@@ -28,3 +28,17 @@ export function formatDate(date: Date): string {
     year: "numeric",
   }).format(date);
 }
+
+// Fecha y hora en Ecuador, fijas: el servidor (Vercel) corre en UTC y mostraría
+// la hora corrida cinco horas. Para registros donde la hora importa (auditoría).
+export function formatDateTime(date: Date): string {
+  return new Intl.DateTimeFormat("es-EC", {
+    day: "2-digit",
+    month: "short",
+    year: "numeric",
+    hour: "2-digit",
+    minute: "2-digit",
+    hour12: false,
+    timeZone: "America/Guayaquil",
+  }).format(date);
+}
