@@ -141,10 +141,11 @@ src/app/api/webhooks/stripe  Webhook de Stripe (dormant — ver "Variables de en
 - **Niveles de precio** (`Basic`/`Qualified`/`Premium` en USD): siguen en
   `/admin/configuracion` como resabio del modelo anterior con Stripe, pero
   no se usan — desbloquear un lead siempre cuesta 1 crédito flat.
-- Sin tests automatizados todavía (ver sección 41 del spec original);
-  las reglas críticas están cubiertas por checks explícitos en
-  `purchase.ts` (`assertPurchasable`, `confirmPaymentById`) en vez de
-  suite de tests.
+- **Pruebas automatizadas**: se ejecutan con `npm test`, que corre todos
+  los archivos `*.test.ts` bajo `src/`. Varias necesitan una base de datos
+  en `DATABASE_URL` (variable de entorno o `.env`) con las migraciones
+  aplicadas. Crean y borran datos, así que esa base debe ser local y
+  desechable, **nunca la de producción**.
 
 ## Principio del MVP
 
