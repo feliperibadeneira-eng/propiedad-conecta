@@ -1,6 +1,6 @@
 "use client";
 
-import { useActionState, useEffect, useRef, useState, useTransition } from "react";
+import { useActionState, useEffect, useMemo, useRef, useState, useTransition } from "react";
 import {
   sendConversationTextMessageAction,
   listConversationMessagesAction,
@@ -14,6 +14,7 @@ import { inputBase } from "@/components/ui/Field";
 import { formatRelativeTime } from "@/lib/format";
 import { submitKeepingValues } from "@/lib/submitKeepingValues";
 import { CHAT_REVIEW_NOTICE } from "@/lib/chatNotice";
+import { propertyShareText } from "@/lib/chatMessageText";
 
 type MessagesPage = Awaited<ReturnType<typeof listConversationMessagesAction>>;
 type ConversationMessage = MessagesPage["messages"][number];
@@ -31,9 +32,22 @@ export function ChatPanel({
 }) {
   // initialMessages llega en orden descendente (igual que listMessagesPage);
   // se guarda ascendente desde el principio para que el polling solo anexe.
-  const [messages, setMessages] = useState<ConversationMessage[]>(
+  const [polled, setMessages] = useState<ConversationMessage[]>(
     initialMessages ? [...initialMessages].reverse() : [],
   );
+  // Si la página se vuelve a generar en el servidor (por ejemplo al enviar una
+  // propiedad con «Enviar», que deja un mensaje en el chat), llegan mensajes en
+  // `initialMessages` que el sondeo no entrega mientras el chat está vacío. Se
+  // suman a los que ya se muestran, sin repetir ninguno.
+  const messages = useMemo(() => {
+    if (!initialMessages) return polled;
+    const known = new Set(polled.map((m) => m.id));
+    const extra = initialMessages.filter((m) => !known.has(m.id));
+    if (extra.length === 0) return polled;
+    return [...polled, ...extra].sort(
+      (a, b) => a.createdAt.getTime() - b.createdAt.getTime() || a.id.localeCompare(b.id),
+    );
+  }, [polled, initialMessages]);
   const [state, formAction, pending] = useActionState(
     sendConversationTextMessageAction.bind(null, leadPurchaseId),
     initialState,
@@ -114,7 +128,7 @@ export function ChatPanel({
                     <p className="text-xs font-medium opacity-70">{m.sender.name}</p>
                   )}
                   <p className="whitespace-pre-wrap break-words">
-                    {m.type === "TEXT" ? m.body : "Compartió una propiedad."}
+                    {m.type === "TEXT" ? m.body : propertyShareText(m.propertyShare?.property?.title)}
                   </p>
                   <p
                     className={`mt-1 text-[11px] ${

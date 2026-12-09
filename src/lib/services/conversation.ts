@@ -1,5 +1,5 @@
 import { prisma } from "@/lib/db";
-import { shareProperty, SHARED_PROPERTY_SELECT } from "@/lib/services/propertyShares";
+import { shareProperty } from "@/lib/services/propertyShares";
 import { buildPropertySnapshot, PROPERTY_SNAPSHOT_SELECT, snapshotForStorage } from "@/lib/propertySnapshot";
 import {
   sendTextMessageSchema,
@@ -36,6 +36,12 @@ function assertNoBlockedContactInfo(body: string): void {
 }
 
 const SENDER_SELECT = { id: true, name: true, role: true } as const;
+
+// De la propiedad compartida el chat solo necesita el título. El precio es un
+// Decimal de Prisma, que no se puede enviar al navegador (los mensajes llegan a
+// componentes de cliente y a las respuestas del sondeo), y la tarjeta completa
+// ya la ven las dos partes en la lista de propiedades compartidas.
+const CHAT_SHARED_PROPERTY_SELECT = { id: true, title: true } as const;
 
 // ---------- Autorización ----------
 //
@@ -139,7 +145,7 @@ async function listMessagesPage(
     take: limit + 1,
     include: {
       sender: { select: SENDER_SELECT },
-      propertyShare: { include: { property: { select: SHARED_PROPERTY_SELECT } } },
+      propertyShare: { include: { property: { select: CHAT_SHARED_PROPERTY_SELECT } } },
     },
     omit: PARTY_OMIT,
   });
@@ -193,7 +199,7 @@ async function listMessagesAfter(conversationId: string, after: MessageCursor | 
     take: POLL_MAX_MESSAGES,
     include: {
       sender: { select: SENDER_SELECT },
-      propertyShare: { include: { property: { select: SHARED_PROPERTY_SELECT } } },
+      propertyShare: { include: { property: { select: CHAT_SHARED_PROPERTY_SELECT } } },
     },
     omit: PARTY_OMIT,
   });
@@ -416,18 +422,18 @@ function parseTextBody(raw: string): string {
 // todo el resto del sistema: Property/PropertyShare son del agente, igual
 // que shareProperty() ya lo exige) — no hay equivalente para el comprador.
 //
-// Atomicidad (ver informe de auditoría, decisión 8 del usuario):
-// shareProperty() abre y confirma su propia transacción — no acepta un tx
-// externo, y extender su firma queda fuera del alcance aprobado para este
-// PR. Por eso esta función NO es atómica de punta a punta: valida todo lo
-// que puede validar en frío (autorización, rate limit, forma del mensaje)
-// ANTES de llamar a shareProperty(), para minimizar la ventana en la que
-// shareProperty() ya corrió pero el ConversationMessage todavía no. Si el
-// insert del mensaje fallara después de que shareProperty() confirmó, el
-// PropertyShare queda igual de válido y visible (ya se muestra en "Tus
-// propiedades"/el detalle del comprador) — solo falta el mensaje de chat
-// que lo anuncia; un reintento del agente se autocura porque
-// shareProperty() es idempotente (no duplica la fila).
+// Es el único camino para compartir una propiedad desde la aplicación. Todo
+// ocurre en UNA transacción: el registro de «compartida», la copia de la
+// propiedad y el mensaje del chat se guardan juntos o no se guarda nada. Así
+// no puede quedar una propiedad «Compartida» sin mensaje ni copia, que es lo que
+// el administrador necesita ver si hay una devolución.
+//
+// Es idempotente: si la propiedad ya estaba compartida con ese lead y su mensaje
+// existe, devuelve ese mensaje en vez de crear otro (doble clic, reintento). La
+// fila del lead se bloquea al empezar, con el mismo protocolo que purchase.ts,
+// para que dos envíos simultáneos se ordenen y el segundo vea el del primero.
+// Si hubiera un «compartida» sin mensaje (dato anterior a este cambio), el envío
+// crea el mensaje que le faltaba.
 export async function sendPropertyShareMessage(params: {
   agentUserId: string;
   agentProfileId: string;
@@ -447,16 +453,37 @@ export async function sendPropertyShareMessage(params: {
   }
   if (parsed.data.body) assertNoBlockedContactInfo(parsed.data.body);
 
-  // Propagado sin envolver: PropertyShareError ya describe exactamente lo
-  // que falló (propiedad ajena, inexistente o no DISPONIBLE) — envolverlo
-  // en ConversationError solo perdería esa especificidad.
-  const share = await shareProperty(params.agentProfileId, params.leadPurchaseId, parsed.data.propertyId);
-
-  // Integridad: el mensaje guarda una copia de la propiedad tal como está en
-  // este momento, porque el agente puede editarla después. La copia se lee y el
-  // mensaje se crea en la misma transacción, así que lo guardado es exactamente
-  // el estado que acompaña al mensaje. Se escribe una vez y nada la modifica.
   return prisma.$transaction(async (tx) => {
+    await tx.$queryRaw`SELECT id FROM "LeadPurchase" WHERE id = ${params.leadPurchaseId} FOR UPDATE`;
+
+    // PropertyShareError (propiedad ajena, inexistente o no DISPONIBLE) se propaga
+    // sin envolver: ya describe exactamente lo que falló.
+    const share = await shareProperty(
+      params.agentProfileId,
+      params.leadPurchaseId,
+      parsed.data.propertyId,
+      tx,
+    );
+
+    const include = {
+      sender: { select: SENDER_SELECT },
+      propertyShare: { include: { property: { select: CHAT_SHARED_PROPERTY_SELECT } } },
+    } as const;
+
+    if (share.alreadyShared) {
+      const existing = await tx.conversationMessage.findFirst({
+        where: { conversationId: conversation.id, type: "PROPERTY_SHARE", propertyShareId: share.id },
+        orderBy: [{ createdAt: "asc" }, { id: "asc" }],
+        include,
+        omit: PARTY_OMIT,
+      });
+      if (existing) return existing;
+    }
+
+    // Integridad: el mensaje guarda una copia de la propiedad tal como está en
+    // este momento, porque el agente puede editarla después. La copia se lee y el
+    // mensaje se crea en la misma transacción, así que lo guardado es exactamente
+    // el estado que acompaña al mensaje. Se escribe una vez y nada la modifica.
     const property = await tx.property.findFirst({
       where: { id: parsed.data.propertyId, agentId: params.agentProfileId },
       select: PROPERTY_SNAPSHOT_SELECT,
@@ -474,10 +501,7 @@ export async function sendPropertyShareMessage(params: {
           ? { propertySnapshot: snapshotForStorage(buildPropertySnapshot(property, new Date())) }
           : {}),
       },
-      include: {
-        sender: { select: SENDER_SELECT },
-        propertyShare: { include: { property: { select: SHARED_PROPERTY_SELECT } } },
-      },
+      include,
       omit: PARTY_OMIT,
     });
   });

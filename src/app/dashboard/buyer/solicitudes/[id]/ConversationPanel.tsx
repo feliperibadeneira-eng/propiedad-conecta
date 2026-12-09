@@ -13,6 +13,7 @@ import { inputBase } from "@/components/ui/Field";
 import { formatRelativeTime } from "@/lib/format";
 import { submitKeepingValues } from "@/lib/submitKeepingValues";
 import { CHAT_REVIEW_NOTICE } from "@/lib/chatNotice";
+import { propertyShareText } from "@/lib/chatMessageText";
 
 type MessagesPage = Awaited<ReturnType<typeof listConversationMessagesAction>>;
 type ConversationMessage = MessagesPage["messages"][number];
@@ -141,7 +142,7 @@ export function ConversationPanel({
                         <p className="text-xs font-medium opacity-70">{m.sender.name}</p>
                       )}
                       <p className="whitespace-pre-wrap break-words">
-                        {m.type === "TEXT" ? m.body : "Compartió una propiedad."}
+                        {m.type === "TEXT" ? m.body : propertyShareText(m.propertyShare?.property?.title)}
                       </p>
                       <p
                         className={`mt-1 text-[11px] ${
