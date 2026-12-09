@@ -10,7 +10,7 @@ import {
   revealBuyerContact,
   PurchaseError,
 } from "@/lib/services/purchase";
-import { shareProperty } from "@/lib/services/propertyShares";
+import { PropertyShareError } from "@/lib/services/propertyShares";
 import { requestRefundSchema } from "@/lib/validators/refund";
 import {
   sendTextMessageAsAgent,
@@ -81,10 +81,33 @@ export async function revealContactAction(
   return {};
 }
 
-export async function sharePropertyAction(leadPurchaseId: string, propertyId: string) {
+export type SharePropertyState = { error?: string };
+
+// «Enviar» una propiedad al comprador. Pasa por sendPropertyShareMessage: deja
+// la propiedad como compartida, el mensaje en el chat y la copia de lo compartido
+// en una sola operación. Si algo falla (propiedad no disponible, demasiados
+// mensajes seguidos, conversación inexistente) se muestra el motivo en pantalla
+// en vez de la página de error.
+export async function sharePropertyAction(
+  leadPurchaseId: string,
+  propertyId: string,
+  _prev: SharePropertyState,
+): Promise<SharePropertyState> {
   const user = await requireAgent();
-  await shareProperty(user.agentProfileId!, leadPurchaseId, propertyId);
+  try {
+    await sendPropertyShareMessage({
+      agentUserId: user.id,
+      agentProfileId: user.agentProfileId!,
+      leadPurchaseId,
+      propertyId,
+    });
+  } catch (e) {
+    if (e instanceof ConversationError || e instanceof PropertyShareError) return { error: e.message };
+    throw e;
+  }
   revalidatePath("/dashboard/agent/leads/purchased");
+  revalidatePath("/dashboard/agent/leads/purchased/[id]", "page");
+  return {};
 }
 
 export type RequestRefundState = { error?: string };
@@ -153,21 +176,6 @@ export async function sendConversationTextMessageAction(
     throw e;
   }
   return {};
-}
-
-export async function sendConversationPropertyShareMessageAction(
-  leadPurchaseId: string,
-  propertyId: string,
-  body?: string,
-) {
-  const user = await requireAgent();
-  await sendPropertyShareMessage({
-    agentUserId: user.id,
-    agentProfileId: user.agentProfileId!,
-    leadPurchaseId,
-    propertyId,
-    body,
-  });
 }
 
 export async function listConversationMessagesAction(

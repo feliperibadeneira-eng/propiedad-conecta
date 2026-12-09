@@ -81,6 +81,39 @@ test("solo el servicio de conversaciones crea mensajes", () => {
   assert.deepEqual(offenders, [], "Otros archivos crean mensajes: " + offenders.join(", "));
 });
 
+// Compartir una propiedad debe dejar siempre el mensaje en el chat con la copia de
+// lo compartido; es lo que el administrador revisa si hay una devolución. Por eso
+// solo el servicio de conversaciones puede llamar a shareProperty (que por sí sola
+// registra «compartida» pero no deja mensaje ni copia), y solo propertyShares.ts
+// puede crear esos registros. Una pantalla nueva que compartiera por su cuenta
+// haría que el administrador no viera lo compartido.
+const SHARE_CALL = /\bshareProperty\s*\(/;
+const SHARE_CREATE = /\bpropertyShare\s*\.\s*(create|createMany|createManyAndReturn|upsert)\b/;
+
+test("compartir una propiedad pasa siempre por el servicio que deja mensaje y copia", () => {
+  const conversation = path.join("src", "lib", "services", "conversation.ts");
+  const shares = path.join("src", "lib", "services", "propertyShares.ts");
+  const callers = sourceFiles()
+    .filter(({ file }) => file !== conversation && file !== shares)
+    .filter(({ text }) => SHARE_CALL.test(text))
+    .map(({ file }) => file);
+  assert.deepEqual(callers, [], "Estos archivos llaman a shareProperty sin dejar mensaje ni copia: " + callers.join(", "));
+
+  const creators = sourceFiles()
+    .filter(({ file }) => file !== shares)
+    .filter(({ text }) => SHARE_CREATE.test(text))
+    .map(({ file }) => file);
+  assert.deepEqual(creators, [], "Estos archivos crean «propiedad compartida» por su cuenta: " + creators.join(", "));
+});
+
+test("el candado de compartir detecta lo que debe", () => {
+  assert.ok(SHARE_CALL.test("await shareProperty(agent.id, lead.id, p.id)"));
+  assert.ok(SHARE_CREATE.test("await tx.propertyShare.create({ data })"));
+  assert.ok(SHARE_CREATE.test("await prisma.propertyShare.upsert({})"));
+  assert.ok(!SHARE_CREATE.test("await prisma.propertyShare.findMany({})"));
+  assert.ok(!SHARE_CALL.test("await sendPropertyShareMessage({})"));
+});
+
 test("ningún borrado de la aplicación puede arrastrar conversaciones por cascada", () => {
   const models = modelsThatCascadeIntoMessages();
   // Si el esquema dejara de arrastrar mensajes, esta prueba no estaría vigilando nada.

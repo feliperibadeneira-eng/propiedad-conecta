@@ -388,20 +388,24 @@ rol `ADMIN`: eso no demuestra que puedas entrar con ella.
   - [ ] El aviso «Si se solicita una devolución de este lead, el equipo de
         administración puede revisar esta conversación.» aparece en el chat del
         agente y en el del comprador.
-- [ ] Revisión fiel del chat para el administrador (esta entrega **sí lleva
-      migración**: antes de fusionar hace falta `npm run deploy:authorize --
-      <migración>`; ver «Migraciones en producción»). Con un caso de prueba:
+- [ ] Revisión fiel del chat para el administrador (la migración de esta parte ya
+      está aplicada). Con un caso de prueba:
   - [ ] En el caso, la línea «Aquí se solicitó la devolución» separa lo anterior
         de lo posterior e indica cuántos mensajes hay después.
-  - [ ] Si el agente comparte una propiedad **después** del despliegue, el caso la
-        muestra con los datos de ese momento («Datos guardados al compartirse»);
-        si luego la edita (título, precio, estado) o borra una foto, el caso
-        indica qué cambió, con el valor de antes y el de ahora.
-  - [ ] Los mensajes de propiedad anteriores al despliegue dicen «Mensaje
-        anterior a que se guardaran copias de lo compartido», con los datos de
-        hoy y, si la propiedad cambió después, la fecha del último cambio.
-  - [ ] El comentario que el agente escribe al compartir una propiedad se ve en
-        el caso.
+- [ ] Compartir una propiedad deja una copia para el administrador (sin
+      migración: no hace falta `deploy:authorize`). Con una cuenta de agente de
+      prueba, un lead comprado con chat y una propiedad disponible:
+  - [ ] Al pulsar «Enviar» en una propiedad de «Tus propiedades» aparece
+        «Compartió «<título>».» en el chat del agente y en el del comprador, el
+        comprador tiene un mensaje sin leer más y la propiedad queda como
+        «Compartida».
+  - [ ] Pulsar «Enviar» otra vez (o hacer doble clic) no crea un segundo mensaje.
+  - [ ] Si el agente edita esa propiedad (título, precio o estado) o borra una
+        foto, y después se solicita la devolución de ese lead, el caso del
+        administrador muestra la propiedad con «Datos guardados al compartirse» y
+        el cambio con el valor de antes y el de ahora.
+  - [ ] Si se envían más de 10 mensajes en un minuto, el botón muestra el aviso de
+        que se va demasiado rápido en vez de una página de error.
 
 ## Qué queda pendiente después de esto
 

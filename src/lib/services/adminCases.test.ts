@@ -714,25 +714,25 @@ test("borrar una foto después de compartir se detecta", async () => {
   assert.deepEqual(shown.sharedProperty?.changes, [{ label: "Fotos", before: "3", after: "2" }]);
 });
 
-test("compartir la misma propiedad otra vez guarda una copia nueva y no toca la anterior", async () => {
+test("reenviar la misma propiedad no crea otro mensaje: el caso sigue mostrando lo que se compartió la primera vez", async () => {
   const admin = await makeUser("ADMIN");
   const c = await makeCase();
   const { property, message: first } = await shareOne(c);
   await updateProperty(c.agentProfile.id, property.id, EDITED);
   await sleep(20);
-  const second = await sendPropertyShareMessage({
+  const again = await sendPropertyShareMessage({
     agentUserId: c.agentUser.id,
     agentProfileId: c.agentProfile.id,
     leadPurchaseId: c.purchase.id,
     propertyId: property.id,
   });
+  assert.equal(again.id, first.id, "el reenvío devuelve el mensaje que ya existía");
   const refund = await openRefund(c);
 
+  const data = await getRefundCaseForAdmin({ adminUserId: admin.id, refundRequestId: refund.id });
+  assert.equal(data.messages.filter((m) => m.type === "PROPERTY_SHARE").length, 1, "un solo mensaje de esa propiedad");
   const a = await shownShare(c, admin.id, refund.id, first.id);
-  const b = await shownShare(c, admin.id, refund.id, second.id);
-  assert.equal(a.sharedProperty?.title, "Departamento original", "el primer mensaje conserva lo que se compartió entonces");
-  assert.equal(b.sharedProperty?.title, "Departamento distinto", "el segundo, lo que se compartió la segunda vez");
-  assert.deepEqual(b.sharedProperty?.changes, []);
+  assert.equal(a.sharedProperty?.title, "Departamento original", "conserva lo que se compartió entonces, no lo de hoy");
   assert.deepEqual(a.sharedProperty?.changes.map((x) => x.label), ["Título", "Precio"]);
 });
 

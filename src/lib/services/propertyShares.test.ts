@@ -115,6 +115,24 @@ test("el agente dueño del lead comparte una propiedad propia DISPONIBLE", async
   assert.equal(result.propertyId, property.id);
 });
 
+test("shareProperty dentro de una transacción ajena se deshace junto con ella", async () => {
+  const { agentProfile, purchase } = await makeLeadPurchase();
+  const property = await makeProperty(agentProfile.id);
+
+  await assert.rejects(
+    () =>
+      prisma.$transaction(async (tx) => {
+        const inside = await shareProperty(agentProfile.id, purchase.id, property.id, tx);
+        assert.equal(inside.alreadyShared, false);
+        throw new Error("deshacer");
+      }),
+    /deshacer/,
+  );
+
+  const count = await prisma.propertyShare.count({ where: { leadPurchaseId: purchase.id } });
+  assert.equal(count, 0, "al deshacerse la transacción no queda nada compartido");
+});
+
 test("compartir la misma propiedad otra vez con el mismo lead es idempotente, no duplica", async () => {
   const { agentProfile, purchase } = await makeLeadPurchase();
   const property = await makeProperty(agentProfile.id);

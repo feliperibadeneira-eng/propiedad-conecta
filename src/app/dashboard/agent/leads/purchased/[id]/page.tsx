@@ -23,7 +23,8 @@ import {
 import { agentToBuyerMessage } from "@/lib/whatsapp";
 import { OCCUPYING_STATUSES, MODIFIABLE_BY_LEGACY_ACTIONS } from "@/lib/services/constants";
 import { AGENT_NAV_LINKS } from "../../../nav";
-import { markContactedAction, markAppointmentAction, sharePropertyAction } from "../actions";
+import { markContactedAction, markAppointmentAction } from "../actions";
+import { SharePropertyButton } from "./SharePropertyButton";
 import { ReleaseLeadDialog } from "../ReleaseLeadDialog";
 import { RequestRefundDialog } from "../RequestRefundDialog";
 import { RevealContactDialog } from "../RevealContactDialog";
@@ -216,11 +217,7 @@ export default async function PurchasedLeadDetailPage({
                     {alreadyShared ? (
                       <Badge tone="success">Compartida</Badge>
                     ) : (
-                      <form action={sharePropertyAction.bind(null, purchase.id, p.id)}>
-                        <button type="submit" className={buttonClasses("secondary", "sm")}>
-                          Enviar
-                        </button>
-                      </form>
+                      <SharePropertyButton leadPurchaseId={purchase.id} propertyId={p.id} />
                     )}
                   </div>
                 );

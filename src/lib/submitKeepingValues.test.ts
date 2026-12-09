@@ -35,7 +35,10 @@ test("cancela el envío nativo y entrega los datos del formulario", (t) => {
 });
 
 // Formularios que usan useActionState pero no tienen nada que conservar.
-const WITHOUT_FIELDS = ["app/dashboard/agent/leads/[id]/UnlockDialog.tsx"];
+const WITHOUT_FIELDS = [
+  "app/dashboard/agent/leads/[id]/UnlockDialog.tsx",
+  "app/dashboard/agent/leads/purchased/[id]/SharePropertyButton.tsx",
+];
 
 test("los formularios con useActionState conservan lo escrito", () => {
   const src = path.resolve(import.meta.dirname, "..");

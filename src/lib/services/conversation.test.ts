@@ -456,30 +456,143 @@ test("sendPropertyShareMessage bloquea un comentario con contacto bloqueado, sin
   assert.equal(shareCount, 0, "no debe crearse el PropertyShare si el comentario queda bloqueado");
 });
 
-test("sendPropertyShareMessage reutiliza el PropertyShare existente (idempotencia heredada de shareProperty)", async () => {
+test("sendPropertyShareMessage no duplica: reenviar la misma propiedad devuelve el mensaje que ya existe", async () => {
   const { agentUser, agentProfile, purchase } = await makeLeadPurchase();
   const property = await makeProperty(agentProfile.id);
-
-  const first = await sendPropertyShareMessage({
+  const params = {
     agentUserId: agentUser.id,
     agentProfileId: agentProfile.id,
     leadPurchaseId: purchase.id,
     propertyId: property.id,
-  });
-  const second = await sendPropertyShareMessage({
-    agentUserId: agentUser.id,
-    agentProfileId: agentProfile.id,
-    leadPurchaseId: purchase.id,
-    propertyId: property.id,
-  });
+  };
 
-  assert.equal(second.propertyShareId, first.propertyShareId, "ambos mensajes deben referenciar el mismo PropertyShare");
+  const first = await sendPropertyShareMessage(params);
+  const second = await sendPropertyShareMessage(params);
+
+  assert.equal(second.id, first.id, "el segundo envío devuelve el mismo mensaje");
+  assert.equal(second.propertyShareId, first.propertyShareId);
   const shareCount = await prisma.propertyShare.count({
     where: { leadPurchaseId: purchase.id, propertyId: property.id },
   });
   assert.equal(shareCount, 1, "no debe duplicarse el PropertyShare");
-  const messageCount = await prisma.conversationMessage.count({ where: { type: "PROPERTY_SHARE", propertyShareId: first.propertyShareId } });
-  assert.equal(messageCount, 2, "cada envío sigue creando su propio mensaje, aunque comparta el PropertyShare");
+  const messageCount = await prisma.conversationMessage.count({
+    where: { type: "PROPERTY_SHARE", propertyShareId: first.propertyShareId },
+  });
+  assert.equal(messageCount, 1, "no debe duplicarse el mensaje (doble clic, reintento)");
+});
+
+test("sendPropertyShareMessage deja el registro de compartida, el mensaje y la copia en una sola operación", async () => {
+  const { agentUser, agentProfile, purchase } = await makeLeadPurchase();
+  const property = await makeProperty(agentProfile.id);
+
+  const message = await sendPropertyShareMessage({
+    agentUserId: agentUser.id,
+    agentProfileId: agentProfile.id,
+    leadPurchaseId: purchase.id,
+    propertyId: property.id,
+  });
+
+  assert.equal(await prisma.propertyShare.count({ where: { leadPurchaseId: purchase.id } }), 1);
+  const stored = await prisma.conversationMessage.findUniqueOrThrow({ where: { id: message.id } });
+  assert.ok(stored.propertySnapshot, "el mensaje guarda la copia de lo compartido");
+  assert.equal((stored.propertySnapshot as { title?: string }).title, "Propiedad de prueba (conversación)");
+});
+
+test("si el mensaje no se puede guardar, la propiedad tampoco queda como compartida", async () => {
+  const { agentUser, agentProfile, purchase } = await makeLeadPurchase();
+  const property = await makeProperty(agentProfile.id);
+
+  // Fallo simulado en la base: rechaza solo los mensajes de propiedad compartida.
+  // Se limpia al empezar y al terminar, para no dejar nada si una ejecución se corta.
+  const dropFailure = async () => {
+    await prisma.$executeRawUnsafe(`DROP TRIGGER IF EXISTS test_falla_mensaje_compartir ON "ConversationMessage"`);
+    await prisma.$executeRawUnsafe(`DROP FUNCTION IF EXISTS test_falla_mensaje_compartir()`);
+  };
+  await dropFailure();
+  await prisma.$executeRawUnsafe(
+    `CREATE FUNCTION test_falla_mensaje_compartir() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'fallo simulado'; END $$`,
+  );
+  await prisma.$executeRawUnsafe(
+    `CREATE TRIGGER test_falla_mensaje_compartir BEFORE INSERT ON "ConversationMessage" FOR EACH ROW WHEN (NEW.type = 'PROPERTY_SHARE') EXECUTE FUNCTION test_falla_mensaje_compartir()`,
+  );
+  try {
+    await assert.rejects(() =>
+      sendPropertyShareMessage({
+        agentUserId: agentUser.id,
+        agentProfileId: agentProfile.id,
+        leadPurchaseId: purchase.id,
+        propertyId: property.id,
+      }),
+    );
+  } finally {
+    await dropFailure();
+  }
+
+  assert.equal(
+    await prisma.propertyShare.count({ where: { leadPurchaseId: purchase.id } }),
+    0,
+    "sin mensaje no debe quedar la propiedad como «Compartida»",
+  );
+  assert.equal(
+    await prisma.conversationMessage.count({ where: { type: "PROPERTY_SHARE", conversation: { leadPurchaseId: purchase.id } } }),
+    0,
+  );
+});
+
+test("sendPropertyShareMessage crea el mensaje que le falta a una propiedad que ya figuraba como compartida", async () => {
+  const { agentUser, agentProfile, purchase } = await makeLeadPurchase();
+  const property = await makeProperty(agentProfile.id);
+  // Compartida por el camino antiguo: registro sin mensaje.
+  await shareProperty(agentProfile.id, purchase.id, property.id);
+
+  const message = await sendPropertyShareMessage({
+    agentUserId: agentUser.id,
+    agentProfileId: agentProfile.id,
+    leadPurchaseId: purchase.id,
+    propertyId: property.id,
+  });
+
+  assert.equal(await prisma.propertyShare.count({ where: { leadPurchaseId: purchase.id } }), 1);
+  const stored = await prisma.conversationMessage.findUniqueOrThrow({ where: { id: message.id } });
+  assert.ok(stored.propertySnapshot);
+});
+
+test("sin conversación no se comparte nada y el agente recibe un error claro", async () => {
+  const { agentUser, agentProfile, purchase } = await makeLeadPurchase();
+  const property = await makeProperty(agentProfile.id);
+  await prisma.conversation.delete({ where: { leadPurchaseId: purchase.id } });
+
+  await assert.rejects(
+    () =>
+      sendPropertyShareMessage({
+        agentUserId: agentUser.id,
+        agentProfileId: agentProfile.id,
+        leadPurchaseId: purchase.id,
+        propertyId: property.id,
+      }),
+    ConversationError,
+  );
+  assert.equal(await prisma.propertyShare.count({ where: { leadPurchaseId: purchase.id } }), 0);
+});
+
+test("la propiedad compartida llega a las partes solo con id y título (nada que no se pueda enviar al navegador)", async () => {
+  const { agentUser, agentProfile, buyerProfile, purchase } = await makeLeadPurchase();
+  const property = await makeProperty(agentProfile.id);
+
+  const sent = await sendPropertyShareMessage({
+    agentUserId: agentUser.id,
+    agentProfileId: agentProfile.id,
+    leadPurchaseId: purchase.id,
+    propertyId: property.id,
+  });
+  const agentView = (await listMessagesForAgent(agentProfile.id, purchase.id)).messages[0];
+  const buyerView = (await listMessagesForBuyer(buyerProfile.id, purchase.id)).messages[0];
+
+  for (const m of [sent, agentView, buyerView]) {
+    assert.deepEqual(Object.keys(m.propertyShare!.property!).sort(), ["id", "title"]);
+    assert.equal(m.propertyShare!.property!.title, "Propiedad de prueba (conversación)");
+    assert.equal("propertySnapshot" in m, false, "la copia es solo para el administrador");
+  }
 });
 
 test("sendPropertyShareMessage rechaza una propiedad ajena (propaga PropertyShareError) sin crear ningún mensaje", async () => {
