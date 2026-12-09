@@ -5,7 +5,7 @@ import { DashboardHeader } from "@/components/DashboardHeader";
 import { Card } from "@/components/ui/Card";
 import { Table, TableHead } from "@/components/ui/Table";
 import { formatUSD } from "@/lib/format";
-import { ADMIN_NAV_LINKS } from "../nav";
+import { adminNavLinks } from "../nav";
 
 export const dynamic = "force-dynamic";
 
@@ -28,7 +28,7 @@ export default async function AdminMetricasPage() {
 
   return (
     <>
-      <DashboardHeader userName={user.name} links={ADMIN_NAV_LINKS} />
+      <DashboardHeader userName={user.name} links={await adminNavLinks()} />
       <main className="mx-auto w-full max-w-6xl flex-1 px-4 py-8">
         <h1 className="text-2xl font-bold tracking-tight">Métricas</h1>
         <p className="mt-1 text-sm text-muted">

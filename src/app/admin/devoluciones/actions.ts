@@ -10,6 +10,8 @@ import {
   PurchaseError,
   type RefundAuditChecklist,
 } from "@/lib/services/purchase";
+import { deleteEvidence, EvidenceError } from "@/lib/services/evidence";
+import { getEvidenceStorage, StorageNotConfiguredError } from "@/lib/storage";
 
 const CHECKLIST_FIELDS: (keyof RefundAuditChecklist)[] = [
   "reviewedClaimInfo",
@@ -79,4 +81,32 @@ export async function rejectRefundAction(refundRequestId: string, formData: Form
     if (!(e instanceof PurchaseError)) throw e;
   }
   revalidatePath("/admin/devoluciones");
+}
+
+export type DeleteEvidenceState = { error?: string };
+
+export async function deleteEvidenceAction(
+  evidenceId: string,
+  _prev: DeleteEvidenceState,
+  formData: FormData,
+): Promise<DeleteEvidenceState> {
+  const admin = await requireAdmin();
+  let error: string | undefined;
+  try {
+    await deleteEvidence(
+      {
+        adminUserId: admin.id,
+        evidenceId,
+        reason: String(formData.get("reason") || ""),
+        confirmed: formData.get("confirm") === "on",
+      },
+      await getEvidenceStorage(),
+    );
+  } catch (e) {
+    if (!(e instanceof EvidenceError) && !(e instanceof StorageNotConfiguredError)) throw e;
+    error = e.message;
+  }
+  // También tras un fallo: el archivo puede haber quedado en DELETING.
+  revalidatePath("/admin/devoluciones");
+  return { error };
 }

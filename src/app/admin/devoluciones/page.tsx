@@ -12,7 +12,10 @@ import {
   REFUND_CATEGORY_LABELS,
   REFUND_REQUEST_STATUS_LABELS,
 } from "@/lib/enums";
-import { ADMIN_NAV_LINKS } from "../nav";
+import { adminNavLinks } from "../nav";
+import { EvidenceList } from "@/components/EvidenceList";
+import { EvidenceDeleteForm } from "./EvidenceDeleteForm";
+import { isUploadInProgress } from "@/lib/services/evidence";
 import {
   approveRefundAction,
   rejectRefundAction,
@@ -43,7 +46,7 @@ export default async function AdminRefundsPage() {
 
   return (
     <>
-      <DashboardHeader userName={user.name} links={ADMIN_NAV_LINKS} />
+      <DashboardHeader userName={user.name} links={await adminNavLinks()} />
       <main className="mx-auto w-full max-w-6xl flex-1 px-4 py-8">
         <h1 className="text-2xl font-bold tracking-tight">
           Solicitudes de devolución
@@ -91,6 +94,25 @@ export default async function AdminRefundsPage() {
                 {r.evidence && (
                   <p className="mt-1 text-sm text-muted">Evidencia: {r.evidence}</p>
                 )}
+
+                <div className="mt-3">
+                  <p className="text-sm font-semibold">Archivos de evidencia</p>
+                  {/* Solo se puede borrar con el caso resuelto; el servidor lo
+                      vuelve a comprobar (incluidas otras solicitudes del lead). */}
+                  <EvidenceList
+                    files={r.evidenceFiles}
+                    renderActions={(file) =>
+                      r.status !== "PENDING" &&
+                      file.status !== "DELETED" &&
+                      !isUploadInProgress(file) ? (
+                        <EvidenceDeleteForm
+                          evidenceId={file.id}
+                          retry={file.status === "DELETING"}
+                        />
+                      ) : null
+                    }
+                  />
+                </div>
 
                 {r.status !== "PENDING" && (
                   <div className="mt-2 space-y-2">

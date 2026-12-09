@@ -8,7 +8,7 @@ import { Table, TableHead } from "@/components/ui/Table";
 import { buttonClasses } from "@/components/ui/Button";
 import { formatDate, formatUSD } from "@/lib/format";
 import { CREDIT_PURCHASE_STATUS_LABELS } from "@/lib/enums";
-import { ADMIN_NAV_LINKS } from "../nav";
+import { adminNavLinks } from "../nav";
 import { approveCreditPurchaseAction } from "./actions";
 import { RejectDialog } from "./RejectDialog";
 
@@ -27,7 +27,7 @@ export default async function AdminCreditPurchasesPage() {
 
   return (
     <>
-      <DashboardHeader userName={user.name} links={ADMIN_NAV_LINKS} />
+      <DashboardHeader userName={user.name} links={await adminNavLinks()} />
       <main className="mx-auto w-full max-w-6xl flex-1 px-4 py-8">
         <h1 className="text-2xl font-bold tracking-tight">
           Compras de créditos

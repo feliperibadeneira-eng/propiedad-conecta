@@ -6,7 +6,7 @@ import { Badge } from "@/components/ui/Badge";
 import { Table, TableHead } from "@/components/ui/Table";
 import { formatDate } from "@/lib/format";
 import { LEAD_PURCHASE_STATUS_LABELS, PROPERTY_TYPE_LABELS } from "@/lib/enums";
-import { ADMIN_NAV_LINKS } from "../nav";
+import { adminNavLinks } from "../nav";
 
 export const dynamic = "force-dynamic";
 
@@ -16,7 +16,7 @@ export default async function AdminLeadsPage() {
 
   return (
     <>
-      <DashboardHeader userName={user.name} links={ADMIN_NAV_LINKS} />
+      <DashboardHeader userName={user.name} links={await adminNavLinks()} />
       <main className="mx-auto w-full max-w-6xl flex-1 px-4 py-8">
         <h1 className="text-2xl font-bold tracking-tight">Leads vendidos</h1>
         <>

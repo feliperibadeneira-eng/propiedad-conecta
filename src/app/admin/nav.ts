@@ -1,4 +1,6 @@
-export const ADMIN_NAV_LINKS = [
+import { isDemoModeEnabled } from "@/lib/devFeatures";
+
+const LINKS = [
   { href: "/admin", label: "Resumen" },
   { href: "/admin/metricas", label: "Métricas" },
   { href: "/admin/usuarios", label: "Usuarios" },
@@ -8,5 +10,9 @@ export const ADMIN_NAV_LINKS = [
   { href: "/admin/compras-creditos", label: "Compras de créditos" },
   { href: "/admin/pagos", label: "Pagos" },
   { href: "/admin/configuracion", label: "Configuración" },
-  { href: "/demo", label: "Modo Demo" },
 ];
+
+// "Modo Demo" depende de una comprobación en cada petición.
+export async function adminNavLinks() {
+  return (await isDemoModeEnabled()) ? [...LINKS, { href: "/demo", label: "Modo Demo" }] : LINKS;
+}

@@ -25,21 +25,40 @@ Abre http://localhost:3000. Copia `.env.example` a `.env` si no existe ya
 (el repo incluye un `.env` de desarrollo apuntando al Postgres local de
 `prisma dev`, así que normalmente no hace falta tocar nada para arrancar).
 
+### Comandos
+
+| Comando | Qué hace |
+|---|---|
+| `npm run dev` | Aplicación en desarrollo, contra tu base local |
+| `npm run db:start` | Inicia `prisma dev` en segundo plano |
+| `npm run db:migrate` / `db:deploy` / `db:status` | Crear, aplicar y consultar migraciones **locales** |
+| `npm run db:push` / `db:reset` / `db:studio` / `db:seed` | Resto de operaciones **locales** |
+| `npm test` | Todas las pruebas (borran y crean datos en la base local) |
+| `npm run build` | Compila. Fuera de la producción de Vercel no migra |
+| `npm run start` | Sirve lo compilado, solo contra una base local y sin modo demo |
+| `npm run deploy:keygen` / `deploy:authorize` | Autorización de migraciones en producción (ver [`DEPLOY.md`](DEPLOY.md)) |
+
+La aplicación (`dev` y `start`), el seed, los scripts de administradores, las
+pruebas y los comandos `db:*` solo trabajan contra una base local que puedan
+comprobar: `prisma dev --detach` (`npm run db:start`) o un PostgreSQL instalado
+en el equipo y ejecutado con tu usuario. Rechazan bases remotas, túneles y
+contenedores, y necesitan `lsof` (incluido en macOS; no funciona en Windows).
+Son protecciones contra accidentes, con límites descritos en
+[`DEPLOY.md`](DEPLOY.md#limitaciones-de-las-protecciones).
+
 ### Modo demo
 
-Ve a `/demo` para entrar como comprador, agente o admin sin crear cuentas
-nuevas. Desbloquear un lead consume 1 crédito real de la cuenta del agente
-(no hay pago de por medio en este MVP — ver "Sistema de créditos" abajo),
-así que el flujo completo se puede probar de punta a punta sin ninguna
-configuración extra.
+La demo está apagada por defecto. Para usarla en desarrollo local define
+`DEMO_MODE="on"` en tu `.env`; solo funciona con `NODE_ENV` de desarrollo, fuera
+de Vercel y contra una base local comprobada. `/demo` requiere haber ingresado como
+administrador y permite entrar como comprador o agente de demostración sin
+contraseña. Con la demo apagada, las cuentas demo no administradoras (incluidas
+las que crea el seed) no pueden iniciar sesión.
 
-Cuentas demo (contraseña `demo1234` para las tres):
-
-| Rol | Email |
-|---|---|
-| Admin | `demo-admin@propiedadconecta.test` |
-| Agente | `demo-agente@propiedadconecta.test` (+ `agente2`..`agente5@propiedadconecta.test`), 20 créditos c/u |
-| Comprador | `demo-comprador@propiedadconecta.test` (+ `comprador2`..`comprador5@propiedadconecta.test`) |
+`npm run db:seed` crea las cuentas de ejemplo (dominio
+`@propiedadconecta.test`) y solo funciona contra una base local. La
+contraseña no está en el repositorio: define `SEED_PASSWORD` (12 caracteres o
+más) o usa la que el seed genera y muestra una sola vez.
 
 ## Variables de entorno
 
@@ -142,10 +161,12 @@ src/app/api/webhooks/stripe  Webhook de Stripe (dormant — ver "Variables de en
   `/admin/configuracion` como resabio del modelo anterior con Stripe, pero
   no se usan — desbloquear un lead siempre cuesta 1 crédito flat.
 - **Pruebas automatizadas**: se ejecutan con `npm test`, que corre todos
-  los archivos `*.test.ts` bajo `src/`. Varias necesitan una base de datos
+  los archivos `*.test.ts` bajo `src/`. Cubren reglas del servidor; no hay
+  pruebas de interfaz en el navegador. Varias necesitan una base de datos
   en `DATABASE_URL` (variable de entorno o `.env`) con las migraciones
-  aplicadas. Crean y borran datos, así que esa base debe ser local y
-  desechable, **nunca la de producción**.
+  aplicadas. Crean y borran datos: usa una base local y desechable,
+  **nunca la de producción**. Se niegan a usar una que no puedan comprobar
+  como local.
 
 ## Principio del MVP
 

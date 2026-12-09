@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { getCurrentUser } from "@/lib/auth";
 import { prisma } from "@/lib/db";
+import { secureFileResponse } from "@/lib/secureFileResponse";
 
 // Las fotos de una propiedad son privadas del agente dueño (todavía no
 // existe catálogo público ni de comprador) — solo ese agente puede verlas.
@@ -20,7 +21,6 @@ export async function GET(
     where: { id },
     select: {
       data: true,
-      mimeType: true,
       property: { select: { agentId: true } },
     },
   });
@@ -33,10 +33,5 @@ export async function GET(
     return new NextResponse(null, { status: 403 });
   }
 
-  return new NextResponse(new Uint8Array(image.data), {
-    headers: {
-      "Content-Type": image.mimeType,
-      "Cache-Control": "private, no-store",
-    },
-  });
+  return secureFileResponse(new Uint8Array(image.data), `foto-${id}`);
 }

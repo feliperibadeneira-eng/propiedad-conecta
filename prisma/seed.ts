@@ -1,21 +1,45 @@
 // Datos de ejemplo para desarrollo y demo. Ejecutar con: npm run db:seed
 // Es idempotente: borra y recrea los datos de ejemplo cada vez.
 import "dotenv/config";
-import { PrismaPg } from "@prisma/adapter-pg";
-import { PrismaClient } from "../src/generated/prisma/client";
+import type { PrismaClient } from "../src/generated/prisma/client";
 import { hashPassword } from "../src/lib/password";
+import { generateRandomPassword } from "../src/lib/secrets";
+import { describeTarget, DatabaseTargetError, isLocalDatabaseUrl } from "../src/lib/dbTarget";
+import { LocalInstanceError } from "../src/lib/localInstance";
+import { checkTarget, openLocalWriteDatabase } from "../src/lib/scriptDatabase";
 
-const prisma = new PrismaClient({
-  adapter: new PrismaPg({ connectionString: process.env.DATABASE_URL! }),
-});
+// Se abre en main(), y solo si se demuestra que es una base local aislada.
+let prisma: PrismaClient;
 
-const DEMO_PASSWORD = "demo1234";
+// Solo bases locales: este script borra todos los usuarios.
+if (
+  !isLocalDatabaseUrl(process.env.DATABASE_URL) ||
+  process.env.VERCEL_ENV ||
+  process.env.NODE_ENV === "production"
+) {
+  console.error("El seed solo puede ejecutarse contra una base de datos local.");
+  process.exit(1);
+}
+
+// Nunca se escribe en el repositorio: se recibe por SEED_PASSWORD o se genera
+// en cada ejecución y se muestra una sola vez al final.
+if (process.env.SEED_PASSWORD && process.env.SEED_PASSWORD.length < 12) {
+  console.error("SEED_PASSWORD debe tener al menos 12 caracteres.");
+  process.exit(1);
+}
+const seedPassword = process.env.SEED_PASSWORD || generateRandomPassword();
 
 async function main() {
   const hoursAgo = (h: number) => new Date(Date.now() - h * 60 * 60 * 1000);
 
+  console.log(`Destino: ${describeTarget(checkTarget(process.env.DATABASE_URL))}`);
+  prisma = await openLocalWriteDatabase(process.env.DATABASE_URL);
+
   console.log("Borrando datos previos...");
   await prisma.analyticsEvent.deleteMany();
+  await prisma.evidenceFile.deleteMany();
+  await prisma.refundAudit.deleteMany();
+  await prisma.refundRequest.deleteMany();
   await prisma.leadStatusHistory.deleteMany();
   await prisma.contactExchange.deleteMany();
   await prisma.creditLedgerEntry.deleteMany();
@@ -50,7 +74,7 @@ async function main() {
   const admin = await prisma.user.create({
     data: {
       email: "demo-admin@propiedadconecta.test",
-      passwordHash: await hashPassword(DEMO_PASSWORD),
+      passwordHash: await hashPassword(seedPassword),
       name: "Admin Propiedad Conecta",
       role: "ADMIN",
     },
@@ -125,7 +149,7 @@ async function main() {
     const user = await prisma.user.create({
       data: {
         email: a.email,
-        passwordHash: await hashPassword(DEMO_PASSWORD),
+        passwordHash: await hashPassword(seedPassword),
         name: a.name,
         phone: a.phone,
         role: "AGENT",
@@ -223,7 +247,7 @@ async function main() {
     const user = await prisma.user.create({
       data: {
         email: b.email,
-        passwordHash: await hashPassword(DEMO_PASSWORD),
+        passwordHash: await hashPassword(seedPassword),
         name: b.name,
         phone: b.phone,
         role: "BUYER",
@@ -551,7 +575,13 @@ async function main() {
     }
   }
 
-  console.log("\nListo. Cuentas demo (contraseña: demo1234):");
+  console.log("\nListo. Cuentas demo:");
+  console.log('  Para entrar como agente o comprador demo, define DEMO_MODE="on" en tu .env local.');
+  console.log(
+    process.env.SEED_PASSWORD
+      ? "  Contraseña: la indicada en SEED_PASSWORD."
+      : `  Contraseña generada (se muestra una sola vez): ${seedPassword}`,
+  );
   console.log(`  Admin:  ${admin.email}`);
   for (const a of agents) console.log(`  Agente: ${a.user.email} (${a.user.name})`);
   for (const b of buyers) console.log(`  Buyer:  ${b.user.email} (${b.user.name})`);
@@ -563,9 +593,11 @@ async function main() {
 
 main()
   .catch((e) => {
-    console.error(e);
+    console.error(
+      e instanceof LocalInstanceError || e instanceof DatabaseTargetError ? e.message : e,
+    );
     process.exit(1);
   })
   .finally(async () => {
-    await prisma.$disconnect();
+    await prisma?.$disconnect();
   });

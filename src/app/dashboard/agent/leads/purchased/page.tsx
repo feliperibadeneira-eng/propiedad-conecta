@@ -23,6 +23,7 @@ import { AGENT_NAV_LINKS } from "../../nav";
 import { markContactedAction, markAppointmentAction } from "./actions";
 import { ReleaseLeadDialog } from "./ReleaseLeadDialog";
 import { RequestRefundDialog } from "./RequestRefundDialog";
+import { isEvidenceStorageAvailable } from "@/lib/storage";
 import type { LeadPurchaseStatus } from "@/generated/prisma/enums";
 
 export const dynamic = "force-dynamic";
@@ -52,6 +53,7 @@ export default async function PurchasedLeadsPage({
 }) {
   const user = await requireAgent();
   const { status } = await searchParams;
+  const canAttach = await isEvidenceStorageAvailable();
   const [purchases, dashboard, refundEligibleHours, unreadByLeadPurchase] = await Promise.all([
     getPurchasedLeadsForAgent(user.agentProfileId!),
     getAgentLeadDashboard(user.agentProfileId!),
@@ -208,7 +210,12 @@ export default async function PurchasedLeadsPage({
                       )}
                     </Link>
                     {canRelease && <ReleaseLeadDialog leadPurchaseId={p.id} />}
-                    {canRequestRefund && <RequestRefundDialog leadPurchaseId={p.id} />}
+                    {canRequestRefund && (
+                      <RequestRefundDialog
+                        leadPurchaseId={p.id}
+                        canAttach={canAttach}
+                      />
+                    )}
                   </div>
                 </Card>
               );

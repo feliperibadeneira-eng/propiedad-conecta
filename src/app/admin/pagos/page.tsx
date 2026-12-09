@@ -6,7 +6,7 @@ import { Badge } from "@/components/ui/Badge";
 import { Table, TableHead } from "@/components/ui/Table";
 import { formatDate } from "@/lib/format";
 import { PAYMENT_STATUS_LABELS } from "@/lib/enums";
-import { ADMIN_NAV_LINKS } from "../nav";
+import { adminNavLinks } from "../nav";
 import type { PaymentStatus } from "@/generated/prisma/enums";
 
 export const dynamic = "force-dynamic";
@@ -24,7 +24,7 @@ export default async function AdminPaymentsPage() {
 
   return (
     <>
-      <DashboardHeader userName={user.name} links={ADMIN_NAV_LINKS} />
+      <DashboardHeader userName={user.name} links={await adminNavLinks()} />
       <main className="mx-auto w-full max-w-6xl flex-1 px-4 py-8">
         <h1 className="text-2xl font-bold tracking-tight">Pagos</h1>
         <>

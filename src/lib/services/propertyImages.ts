@@ -18,7 +18,10 @@ export async function parsePropertyPhotos(
 
   const photos: ParsedPhoto[] = [];
   for (const entry of entries) {
-    const parsed = await parseImageFormFile(entry, { allowedTypes: PROPERTY_PHOTO_MIME_TYPES });
+    const parsed = await parseImageFormFile(entry, {
+      allowedTypes: PROPERTY_PHOTO_MIME_TYPES,
+      compatible: true,
+    });
     if (parsed) photos.push(parsed);
   }
   return photos;

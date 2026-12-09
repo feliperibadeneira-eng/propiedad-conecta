@@ -20,6 +20,7 @@ import {
   setPrimaryPropertyImage,
   reorderPropertyImages,
 } from "./propertyImages";
+import { sampleImage } from "../testFiles";
 
 const RUN_ID = Date.now().toString(36);
 const createdUserIds: string[] = [];
@@ -250,11 +251,17 @@ test("borrar la Property elimina en cascada sus PropertyImage", async () => {
 
 test("parsePropertyPhotos acepta JPEG, PNG y WebP", async () => {
   for (const mimeType of PROPERTY_PHOTO_MIME_TYPES) {
-    const file = new File([new Uint8Array([1, 2, 3])], "foto.img", { type: mimeType });
+    const format = mimeType.split("/")[1] as "jpeg" | "png" | "webp";
+    const file = new File([await sampleImage(format)], `foto.${format}`, { type: mimeType });
     const parsed = await parsePropertyPhotos([file]);
     assert.equal(parsed.length, 1);
     assert.equal(parsed[0].mimeType, mimeType);
   }
+});
+
+test("parsePropertyPhotos rechaza contenido que no corresponde al tipo declarado", async () => {
+  const file = new File([new Uint8Array([1, 2, 3])], "foto.jpg", { type: "image/jpeg" });
+  await assert.rejects(() => parsePropertyPhotos([file]));
 });
 
 test("parsePropertyPhotos rechaza formatos no permitidos (ej. GIF)", async () => {

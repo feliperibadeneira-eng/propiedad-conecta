@@ -1,12 +1,23 @@
 import { prisma } from "@/lib/db";
 import { hashPassword, verifyPassword, createSession } from "@/lib/auth";
 import { getStartingCredits } from "@/lib/settings";
+import { isDemoEmail } from "@/lib/demoMode";
+import { isBlockedDemoAccount } from "@/lib/devFeatures";
 import type { AgentRegisterInput, BuyerRegisterInput } from "@/lib/validators/auth";
 
 export class AuthError extends Error {}
 
+// Los dominios demo están reservados: nadie puede registrarse con ellos, haya
+// o no modo demo. Es la misma regla que usan el ingreso y el panel.
+function assertRegistrableEmail(email: string) {
+  if (isDemoEmail(email)) {
+    throw new AuthError("Ese dominio de correo está reservado. Usa otro correo.");
+  }
+}
+
 export async function registerAgent(input: AgentRegisterInput) {
   const email = input.email.trim().toLowerCase();
+  assertRegistrableEmail(email);
   const existing = await prisma.user.findUnique({ where: { email } });
   if (existing) {
     throw new AuthError("Ya existe una cuenta con ese email.");
@@ -53,6 +64,7 @@ export async function registerAgent(input: AgentRegisterInput) {
 // poder solicitar información sobre una propiedad (sección 2).
 export async function registerBuyer(input: BuyerRegisterInput) {
   const email = input.email.trim().toLowerCase();
+  assertRegistrableEmail(email);
   const existing = await prisma.user.findUnique({ where: { email } });
   if (existing) {
     throw new AuthError("Ya existe una cuenta con ese email.");
@@ -86,7 +98,7 @@ export async function loginWithPassword(email: string, password: string) {
   const user = await prisma.user.findUnique({
     where: { email: email.trim().toLowerCase() },
   });
-  if (!user || !user.active) {
+  if (!user || !user.active || (await isBlockedDemoAccount(user))) {
     throw new AuthError("Email o contraseña incorrectos.");
   }
   const valid = await verifyPassword(password, user.passwordHash);

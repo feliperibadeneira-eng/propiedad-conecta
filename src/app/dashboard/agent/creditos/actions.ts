@@ -3,7 +3,7 @@
 import { revalidatePath } from "next/cache";
 import { requireAgent } from "@/lib/auth";
 import { createCreditPurchaseRequest } from "@/lib/services/creditPurchases";
-import { parseReceiptFormFile } from "@/lib/receiptFile";
+import { parseImageFormFile } from "@/lib/imageUpload";
 import type { CreditPackageType } from "@/generated/prisma/enums";
 
 export type SubmitPurchaseState = { error?: string; success?: boolean };
@@ -22,7 +22,7 @@ export async function submitCreditPurchaseAction(
 
   let receipt;
   try {
-    receipt = await parseReceiptFormFile(formData.get("receipt"));
+    receipt = await parseImageFormFile(formData.get("receipt"));
   } catch (err) {
     return { error: err instanceof Error ? err.message : "Comprobante inválido." };
   }

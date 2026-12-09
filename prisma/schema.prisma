@@ -186,6 +186,8 @@ model User {
   refundRequestsMade            RefundRequest[]         @relation("RefundRequestedBy")
   refundRequestsDecided         RefundRequest[]         @relation("RefundDecidedBy")
   refundAuditsCompleted         RefundAudit[]           @relation("RefundAuditCompletedBy")
+  evidenceUploaded              EvidenceFile[]          @relation("EvidenceUploadedBy")
+  evidenceDeleted               EvidenceFile[]          @relation("EvidenceDeletedBy")
 
   @@index([role])
 }
@@ -676,10 +678,11 @@ model RefundRequest {
   decidedByUserId          String?
   decisionReason           String?
 
-  leadPurchase LeadPurchase @relation(fields: [leadPurchaseId], references: [id], onDelete: Cascade)
-  requestedBy  User         @relation("RefundRequestedBy", fields: [requestedByUserId], references: [id])
-  decidedBy    User?        @relation("RefundDecidedBy", fields: [decidedByUserId], references: [id], onDelete: SetNull)
-  audit        RefundAudit?
+  leadPurchase  LeadPurchase   @relation(fields: [leadPurchaseId], references: [id], onDelete: Cascade)
+  requestedBy   User           @relation("RefundRequestedBy", fields: [requestedByUserId], references: [id])
+  decidedBy     User?          @relation("RefundDecidedBy", fields: [decidedByUserId], references: [id], onDelete: SetNull)
+  audit         RefundAudit?
+  evidenceFiles EvidenceFile[]
 
   @@index([leadPurchaseId])
   @@index([status])
@@ -730,6 +733,57 @@ model RefundAudit {
   completedBy   User?         @relation("RefundAuditCompletedBy", fields: [completedByUserId], references: [id], onDelete: Restrict)
 
   @@index([completedAt])
+}
+
+// ---------- Evidencias ----------
+
+enum EvidenceFileStatus {
+  UPLOADING
+  AVAILABLE
+  // Acceso bloqueado mientras se borra del almacenamiento (se puede
+  // reintentar). Solo pasa a DELETED tras comprobar que el archivo no existe.
+  DELETING
+  DELETED
+}
+
+// Hoy no hay antivirus disponible: ningún archivo se declara analizado.
+enum EvidenceScanStatus {
+  NOT_SCANNED
+}
+
+// Archivo adjunto a un intento de devolución. La fila sobrevive al borrado
+// del archivo: conserva los metadatos y quién lo subió y lo eliminó.
+// Restrict hacia RefundRequest y User por el mismo motivo que RefundAudit:
+// es evidencia. El vínculo con apelaciones se agregará cuando existan.
+model EvidenceFile {
+  id               String             @id @default(uuid())
+  refundRequestId  String
+  uploadedByUserId String
+  status           EvidenceFileStatus @default(UPLOADING)
+  scanStatus       EvidenceScanStatus @default(NOT_SCANNED)
+
+  originalName String
+  mimeType     String
+  sizeBytes    Int
+  sha256       String
+  // Null una vez eliminado el archivo.
+  storageKey   String? @unique
+
+  createdAt                 DateTime  @default(now())
+  availableAt               DateTime?
+  deletionRequestedAt       DateTime?
+  deletionRequestedByUserId String?
+  deletionReason            String?
+  lastDeletionError         String?
+  deletedAt                 DateTime?
+  deletedByUserId           String?
+
+  refundRequest RefundRequest @relation(fields: [refundRequestId], references: [id], onDelete: Restrict)
+  uploadedBy    User          @relation("EvidenceUploadedBy", fields: [uploadedByUserId], references: [id], onDelete: Restrict)
+  deletedBy     User?         @relation("EvidenceDeletedBy", fields: [deletedByUserId], references: [id], onDelete: Restrict)
+
+  @@index([refundRequestId])
+  @@index([status])
 }
 
 // ---------- Conversación ----------
