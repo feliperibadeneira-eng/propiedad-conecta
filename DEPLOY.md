@@ -371,6 +371,17 @@ rol `ADMIN`: eso no demuestra que puedas entrar con ella.
       como siempre.)
 - [ ] El flujo de devolución de crédito funciona (solicitar → aprobar/
       rechazar desde `/admin/devoluciones`).
+- [ ] Advertencia sobre datos de contacto en las fotos (sin migración). Con una
+      cuenta de agente de prueba:
+  - [ ] Al crear una propiedad (`/dashboard/agent/propiedades/nueva`), bajo
+        «Fotos» aparece el aviso amarillo «No incluyas nombres de agencias,
+        logos, teléfonos ni otros datos de contacto en las fotos…».
+  - [ ] En la edición de una propiedad, el mismo aviso aparece encima del botón
+        para subir fotos.
+  - [ ] En el detalle de un lead comprado, la política «Protección del lead»
+        termina con «La devolución no es válida si alguna foto de una propiedad
+        que compartiste con este comprador incluye nombres de agencias, logos,
+        teléfonos u otros datos de contacto.»
 - [ ] Chat de administrador (sin migración: no hace falta `deploy:authorize`).
       Desde `/admin/devoluciones`, «Ver conversación y expediente →» abre el
       caso `/admin/devoluciones/<id>` con solo lectura: reclamo, conversación,

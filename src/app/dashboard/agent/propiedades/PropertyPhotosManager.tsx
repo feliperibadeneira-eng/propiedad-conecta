@@ -10,6 +10,7 @@ import {
   type PhotoActionState,
 } from "./[id]/actions";
 import { PhotoPicker } from "./PhotoPicker";
+import { PhotoContactNotice } from "./PhotoContactNotice";
 import { Card } from "@/components/ui/Card";
 import { Button, buttonClasses } from "@/components/ui/Button";
 import { Badge } from "@/components/ui/Badge";
@@ -40,6 +41,8 @@ export function PropertyPhotosManager({
           {photos.length}/{MAX_IMAGES_PER_PROPERTY}
         </span>
       </div>
+
+      <PhotoContactNotice />
 
       {photos.length === 0 ? (
         <p className="text-sm text-muted">Todavía no has agregado fotos.</p>
