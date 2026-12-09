@@ -8,7 +8,13 @@ import { randomUUID } from "crypto";
 import { prisma } from "../db";
 import { hashPassword } from "../password";
 import { purchaseWithCredits, requestRefund } from "./purchase";
-import { sendTextMessageAsAgent, sendTextMessageAsBuyer, countUnreadMessagesForAgent } from "./conversation";
+import {
+  sendPropertyShareMessage,
+  sendTextMessageAsAgent,
+  sendTextMessageAsBuyer,
+  countUnreadMessagesForAgent,
+} from "./conversation";
+import { createProperty, updateProperty } from "./properties";
 import {
   ADMIN_CHAT_VIEWED,
   AdminCaseError,
@@ -440,4 +446,200 @@ test("la posición se valida: lo que no tenga el formato esperado se rechaza", (
   }
   const cursor = { createdAt: new Date(1700000000123), id };
   assert.deepEqual(parseCaseCursor(encodeCaseCursor(cursor)), cursor);
+});
+
+// ---------- Integridad: dónde se pidió la devolución y propiedades que cambiaron ----------
+
+async function setCreatedAt(messageId: string, createdAt: Date) {
+  await prisma.conversationMessage.update({ where: { id: messageId }, data: { createdAt } });
+}
+
+function sendAs(c: Case, who: "agent" | "buyer", body: string) {
+  return who === "agent"
+    ? sendTextMessageAsAgent({
+        agentUserId: c.agentUser.id,
+        agentProfileId: c.agentProfile.id,
+        leadPurchaseId: c.purchase.id,
+        body,
+      })
+    : sendTextMessageAsBuyer({
+        buyerUserId: c.buyerUser.id,
+        buyerProfileId: c.buyerProfile.id,
+        leadPurchaseId: c.purchase.id,
+        body,
+      });
+}
+
+test("la conversación marca dónde se pidió la devolución, con el recuento de lo posterior", async () => {
+  const admin = await makeUser("ADMIN");
+  const c = await makeCase();
+  const antes = await sendAs(c, "buyer", "Antes de pedir la devolución");
+  const despues1 = await sendAs(c, "agent", "Después, primero");
+  const despues2 = await sendAs(c, "buyer", "Después, segundo");
+  const refund = await openRefund(c);
+  const t = refund.requestedAt.getTime();
+  await setCreatedAt(antes.id, new Date(t - 60_000));
+  await setCreatedAt(despues1.id, new Date(t + 30_000));
+  await setCreatedAt(despues2.id, new Date(t + 60_000));
+
+  const data = await getRefundCaseForAdmin({ adminUserId: admin.id, refundRequestId: refund.id });
+  assert.deepEqual(data.messages.map((m) => m.id), [antes.id, despues1.id, despues2.id]);
+  assert.equal(data.refundMarker.beforeMessageId, despues1.id, "la marca va justo antes del primer mensaje posterior");
+  assert.equal(data.refundMarker.atEnd, false);
+  assert.equal(data.refundMarker.messagesAfterRequest, 2);
+});
+
+test("sin mensajes posteriores la marca va al final, y solo en la página más reciente", async () => {
+  const admin = await makeUser("ADMIN");
+  const c = await makeCase();
+  const ids = [
+    (await sendAs(c, "buyer", "Uno")).id,
+    (await sendAs(c, "agent", "Dos")).id,
+    (await sendAs(c, "buyer", "Tres")).id,
+  ];
+  const refund = await openRefund(c);
+  const t = refund.requestedAt.getTime();
+  for (const [i, id] of ids.entries()) await setCreatedAt(id, new Date(t - (3 - i) * 1000));
+
+  const latest = await getRefundCaseForAdmin({ adminUserId: admin.id, refundRequestId: refund.id, limit: 2 });
+  assert.deepEqual(latest.refundMarker, { beforeMessageId: null, atEnd: true, messagesAfterRequest: 0 });
+  assert.ok(latest.olderCursor, "queda una página anterior");
+
+  const older = await getRefundCaseForAdmin({
+    adminUserId: admin.id,
+    refundRequestId: refund.id,
+    limit: 2,
+    cursor: latest.olderCursor,
+  });
+  assert.equal(older.refundMarker.atEnd, false, "en una página anterior no se repite la marca final");
+});
+
+test("si todo es posterior a la solicitud, la marca queda en la página que contiene el primer mensaje", async () => {
+  const admin = await makeUser("ADMIN");
+  const c = await makeCase();
+  await seedMessages(c, 120); // desde hace 24 h, de a dos con la misma fecha
+  const refund = await openRefund(c);
+  const first = await prisma.conversationMessage.findFirstOrThrow({
+    where: { conversation: { leadPurchaseId: c.purchase.id } },
+    orderBy: [{ createdAt: "asc" }, { id: "asc" }],
+  });
+  await prisma.refundRequest.update({
+    where: { id: refund.id },
+    data: { requestedAt: new Date(first.createdAt.getTime() - 1000) },
+  });
+
+  const pageHasMarker: boolean[] = [];
+  let cursor: CaseCursor | null = null;
+  let lastData: Awaited<ReturnType<typeof getRefundCaseForAdmin>> | null = null;
+  do {
+    const data: Awaited<ReturnType<typeof getRefundCaseForAdmin>> = await getRefundCaseForAdmin({
+      adminUserId: admin.id,
+      refundRequestId: refund.id,
+      cursor,
+      limit: 50,
+    });
+    assert.equal(data.refundMarker.atEnd, false);
+    assert.equal(data.refundMarker.messagesAfterRequest, 120);
+    pageHasMarker.push(data.messages.some((m) => m.id === data.refundMarker.beforeMessageId));
+    lastData = data;
+    cursor = data.olderCursor ? parseCaseCursor(encodeCaseCursor(data.olderCursor)) : null;
+  } while (cursor);
+
+  assert.deepEqual(pageHasMarker, [false, false, true], "solo la página más antigua trae el primer mensaje");
+  assert.equal(lastData!.messages[0].id, first.id);
+  assert.equal(lastData!.refundMarker.beforeMessageId, first.id);
+});
+
+async function shareOne(c: Case) {
+  const property = await createProperty(c.agentProfile.id, {
+    operationType: "COMPRAR",
+    propertyType: "DEPARTAMENTO",
+    title: "Departamento original",
+    price: 120000,
+    provincia: "Pichincha",
+    ciudad: "Quito",
+    squareMeters: 90,
+  });
+  await new Promise((r) => setTimeout(r, 20)); // la fecha del mensaje queda claramente después de crearla
+  const message = await sendPropertyShareMessage({
+    agentUserId: c.agentUser.id,
+    agentProfileId: c.agentProfile.id,
+    leadPurchaseId: c.purchase.id,
+    propertyId: property.id,
+  });
+  await new Promise((r) => setTimeout(r, 20));
+  return { property, message };
+}
+
+test("una propiedad compartida que no cambió no lleva aviso", async () => {
+  const admin = await makeUser("ADMIN");
+  const c = await makeCase();
+  const { message } = await shareOne(c);
+  await sendAs(c, "buyer", "Gracias");
+  const refund = await openRefund(c);
+
+  const data = await getRefundCaseForAdmin({ adminUserId: admin.id, refundRequestId: refund.id });
+  assert.ok(data.messages.length >= 2);
+  for (const m of data.messages) assert.equal(m.propertyModifiedAfterShareAt, null, "ni el mensaje de texto ni el de la propiedad");
+  assert.ok(data.messages.some((m) => m.id === message.id));
+});
+
+test("si el agente edita una propiedad después de compartirla, el administrador ve la fecha del cambio", async () => {
+  const admin = await makeUser("ADMIN");
+  const c = await makeCase();
+  const { property, message } = await shareOne(c);
+  const refund = await openRefund(c);
+
+  const edited = await updateProperty(c.agentProfile.id, property.id, {
+    operationType: "COMPRAR",
+    propertyType: "DEPARTAMENTO",
+    title: "Departamento distinto",
+    price: 90000,
+    provincia: "Pichincha",
+    ciudad: "Quito",
+    squareMeters: 90,
+  });
+
+  const data = await getRefundCaseForAdmin({ adminUserId: admin.id, refundRequestId: refund.id });
+  const shown = data.messages.find((m) => m.id === message.id)!;
+  assert.equal(shown.propertyModifiedAfterShareAt?.getTime(), edited.updatedAt.getTime());
+  assert.ok(shown.propertyModifiedAfterShareAt!.getTime() > shown.createdAt.getTime());
+});
+
+test("pausar la propiedad después de compartirla también se avisa", async () => {
+  const admin = await makeUser("ADMIN");
+  const c = await makeCase();
+  const { property, message } = await shareOne(c);
+  const refund = await openRefund(c);
+  await prisma.property.update({ where: { id: property.id }, data: { status: "PAUSADA" } });
+
+  const data = await getRefundCaseForAdmin({ adminUserId: admin.id, refundRequestId: refund.id });
+  assert.ok(data.messages.find((m) => m.id === message.id)!.propertyModifiedAfterShareAt);
+});
+
+test("el comentario que el agente escribe al compartir una propiedad llega al administrador", async () => {
+  const admin = await makeUser("ADMIN");
+  const c = await makeCase();
+  const property = await createProperty(c.agentProfile.id, {
+    operationType: "COMPRAR",
+    propertyType: "DEPARTAMENTO",
+    title: "Departamento con comentario",
+    price: 120000,
+    provincia: "Pichincha",
+    ciudad: "Quito",
+    squareMeters: 90,
+  });
+  const message = await sendPropertyShareMessage({
+    agentUserId: c.agentUser.id,
+    agentProfileId: c.agentProfile.id,
+    leadPurchaseId: c.purchase.id,
+    propertyId: property.id,
+    body: "Esta tiene 3 habitaciones.",
+  });
+  const refund = await openRefund(c);
+
+  const data = await getRefundCaseForAdmin({ adminUserId: admin.id, refundRequestId: refund.id });
+  const shown = data.messages.find((m) => m.id === message.id)!;
+  assert.equal(shown.type, "PROPERTY_SHARE");
+  assert.equal(shown.body, "Esta tiene 3 habitaciones.");
 });

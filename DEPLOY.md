@@ -388,6 +388,14 @@ rol `ADMIN`: eso no demuestra que puedas entrar con ella.
   - [ ] El aviso «Si se solicita una devolución de este lead, el equipo de
         administración puede revisar esta conversación.» aparece en el chat del
         agente y en el del comprador.
+- [ ] Revisión fiel del chat para el administrador (sin migración: no hace falta
+      `deploy:authorize`). Con un caso de prueba:
+  - [ ] En el caso, la línea «Aquí se solicitó la devolución» separa lo anterior
+        de lo posterior e indica cuántos mensajes hay después.
+  - [ ] Si el agente edita una propiedad después de compartirla, el caso lo avisa
+        con la fecha del último cambio.
+  - [ ] El comentario que el agente escribe al compartir una propiedad se ve en
+        el caso.
 
 ## Qué queda pendiente después de esto
 
