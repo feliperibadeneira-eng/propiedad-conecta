@@ -26,6 +26,7 @@ import { AGENT_NAV_LINKS } from "../../../nav";
 import { markContactedAction, markAppointmentAction, sharePropertyAction } from "../actions";
 import { ReleaseLeadDialog } from "../ReleaseLeadDialog";
 import { RequestRefundDialog } from "../RequestRefundDialog";
+import { RevealContactDialog } from "../RevealContactDialog";
 import { ChatPanel } from "./ChatPanel";
 import { listEvidenceForAgent, occupiesQuota } from "@/lib/services/evidence";
 import { isEvidenceStorageAvailable } from "@/lib/storage";
@@ -114,9 +115,20 @@ export default async function PurchasedLeadDetailPage({
         </p>
 
         <Card className="mt-5 grid gap-4 p-6 sm:grid-cols-2">
-          <Info label="Teléfono / WhatsApp" value={purchase.request.contactPhone} />
-          {purchase.request.contactEmail && (
-            <Info label="Email" value={purchase.request.contactEmail} />
+          {purchase.contact.visible ? (
+            <>
+              <Info label="Teléfono / WhatsApp" value={purchase.contact.phone} />
+              {purchase.contact.email && <Info label="Email" value={purchase.contact.email} />}
+            </>
+          ) : (
+            <Info
+              label="Contacto"
+              value={
+                purchase.contact.canReveal
+                  ? "Oculto hasta que lo pidas"
+                  : "No disponible en este estado"
+              }
+            />
           )}
           <Info label="Fecha de solicitud" value={formatDate(purchase.purchasedAt)} />
           <Info
@@ -139,19 +151,25 @@ export default async function PurchasedLeadDetailPage({
         )}
 
         <div className="mt-5 flex flex-wrap gap-2">
-          <WhatsAppButton
-            phone={purchase.request.contactPhone}
-            defaultMessage={agentToBuyerMessage({
-              buyerName: purchase.request.contactName,
-              agentName: user.name,
-              propertyType: PROPERTY_TYPE_LABELS[purchase.request.propertyType].toLowerCase(),
-              zone: purchase.request.sector || purchase.request.ciudad,
-            })}
-          />
-          {purchase.request.contactEmail && (
-            <a href={`mailto:${purchase.request.contactEmail}`} className={buttonClasses("secondary", "sm")}>
-              Email
-            </a>
+          {purchase.contact.visible ? (
+            <>
+              <WhatsAppButton
+                phone={purchase.contact.phone}
+                defaultMessage={agentToBuyerMessage({
+                  buyerName: purchase.request.contactName,
+                  agentName: user.name,
+                  propertyType: PROPERTY_TYPE_LABELS[purchase.request.propertyType].toLowerCase(),
+                  zone: purchase.request.sector || purchase.request.ciudad,
+                })}
+              />
+              {purchase.contact.email && (
+                <a href={`mailto:${purchase.contact.email}`} className={buttonClasses("secondary", "sm")}>
+                  Email
+                </a>
+              )}
+            </>
+          ) : (
+            purchase.contact.canReveal && <RevealContactDialog leadPurchaseId={purchase.id} />
           )}
           {purchase.status === "PURCHASED" && (
             <form action={markContactedAction.bind(null, purchase.id)}>

@@ -3,6 +3,7 @@ import { calculateMatchScore } from "@/lib/services/matching";
 import { computeTrustSignals, computeTrustSignalsBatch } from "@/lib/services/trustSignals";
 import { getUnlockCost } from "@/lib/services/credits";
 import { OCCUPYING_STATUSES } from "@/lib/services/constants";
+import { withAgentContactGate } from "@/lib/services/contactAccess";
 import type { OperationType, PropertyType } from "@/generated/prisma/enums";
 
 // Lo que getCurrentUser() ya trae del AgentProfile en la sesión (ver
@@ -184,25 +185,36 @@ export async function getRequestForAgentDetail(
   };
 }
 
+// Eventos de revelación del contacto del comprador que necesita la compuerta.
+const CONTACT_REVEALS_SELECT = {
+  where: { direction: "BUYER_TO_AGENT" as const },
+  select: { direction: true, method: true },
+};
+
 // Usado por la página de detalle de "Mis leads", cuyo :id es el requestId
 // (así lo arma la success_url de Stripe, antes de que exista el LeadPurchase).
 export async function getPurchasedLeadDetail(
   agentProfileId: string,
   requestId: string,
 ) {
-  return prisma.leadPurchase.findUnique({
+  const purchase = await prisma.leadPurchase.findUnique({
     where: { requestId_agentId: { requestId, agentId: agentProfileId } },
-    include: { request: true, payment: true },
+    include: { request: true, payment: true, contactReveals: CONTACT_REVEALS_SELECT },
   });
+  // El contacto del comprador solo sale por `contact` (ver contactAccess.ts).
+  return purchase ? withAgentContactGate(purchase) : null;
 }
 
 export async function getPurchasedLeadsForAgent(agentProfileId: string) {
-  return prisma.leadPurchase.findMany({
+  const purchases = await prisma.leadPurchase.findMany({
     where: { agentId: agentProfileId },
     include: {
       request: true,
       exchange: true,
+      contactReveals: CONTACT_REVEALS_SELECT,
     },
     orderBy: { purchasedAt: "desc" },
   });
+  // El contacto del comprador solo sale por `contact` (ver contactAccess.ts).
+  return purchases.map((purchase) => withAgentContactGate(purchase));
 }

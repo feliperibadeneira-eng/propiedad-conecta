@@ -7,6 +7,7 @@ import {
   markAppointmentScheduled,
   releaseLead,
   requestRefund,
+  revealBuyerContact,
   PurchaseError,
 } from "@/lib/services/purchase";
 import { shareProperty } from "@/lib/services/propertyShares";
@@ -54,6 +55,30 @@ export async function releaseLeadAction(leadPurchaseId: string, formData: FormDa
     if (!(e instanceof PurchaseError)) throw e;
   }
   revalidatePath("/dashboard/agent/leads/purchased");
+}
+
+export type RevealContactState = { error?: string };
+
+// El agente pide ver el contacto del comprador. Queda registrado; ver
+// revealBuyerContact(). Se revalidan la lista y el detalle.
+export async function revealContactAction(
+  leadPurchaseId: string,
+  _prev: RevealContactState,
+): Promise<RevealContactState> {
+  const user = await requireAgent();
+  try {
+    await revealBuyerContact({
+      agentProfileId: user.agentProfileId!,
+      agentUserId: user.id,
+      leadPurchaseId,
+    });
+  } catch (e) {
+    if (e instanceof PurchaseError) return { error: e.message };
+    throw e;
+  }
+  revalidatePath("/dashboard/agent/leads/purchased");
+  revalidatePath("/dashboard/agent/leads/purchased/[id]", "page");
+  return {};
 }
 
 export async function sharePropertyAction(leadPurchaseId: string, propertyId: string) {
