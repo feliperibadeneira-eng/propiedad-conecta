@@ -1,0 +1,11 @@
+{
+  "version": 2,
+  "target": "sha256:49f8dd1c835dbfa4a97e3ceab4c60c8b69509391f96adf389ed9d0e07fa92250",
+  "projectId": "prj_jO9LywaYzaL3nDbPeynDiaiE5Gqm",
+  "migrations": {
+    "20261130120000_add_evidence_files": "sha256:9e1e4d431f2781ccdcd5bbde00c3677ede75c2b6b1ced36d6ec02ce0fa6cded5"
+  },
+  "issuedAt": "2026-12-09T04:00:15.836Z",
+  "expiresAt": "2026-12-12T04:00:15.836Z",
+  "signature": "BDx1BexOYwyq6TrqR6vYtCB0DZGOfov24oBIsiCUvUHRBVHPV4wRyuCgzIvU5B7PGEIySoYkX8VpKhLWfshMDg=="
+}
