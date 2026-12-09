@@ -19,6 +19,7 @@ import {
   markBuyerOutcome,
   reactivateLeadPurchase,
   revealOwnContact,
+  revealBuyerContact,
   requestContactRelease,
   approveContactReleaseRequest,
   rejectContactReleaseRequest,
@@ -33,7 +34,8 @@ import {
   completeRefundAudit,
   type RefundAuditChecklist,
 } from "./purchase";
-import { getPurchasedLeadDetail } from "./leads";
+import { getPurchasedLeadDetail, getPurchasedLeadsForAgent } from "./leads";
+import { BUYER_CONTACT_NOTICE_VERSION, BUYER_CONTACT_REVEAL_FROM } from "./contactAccess";
 import { getUnlockCost } from "./credits";
 import { createProperty } from "./properties";
 import { createRequestSchema } from "../validators/request";
@@ -219,13 +221,25 @@ test("un agente con créditos puede desbloquear y se cobra lo correcto", async (
   });
   assert.equal(after.creditsBalance, before.creditsBalance - 10);
 
-  // El contacto solo se entrega ahora que el LeadPurchase existe.
+  // El LeadPurchase existe, pero el contacto del comprador sigue oculto hasta
+  // que el agente pulse «Ver contacto» (ver revealBuyerContact).
   const detail = await getPurchasedLeadDetail(
     richAgent.profile.id,
     compraRequest.request.id,
   );
   assert.ok(detail, "debe existir el LeadPurchase tras el desbloqueo");
-  assert.equal(detail!.request.contactPhone, compraRequest.user.phone);
+  assert.equal(detail!.contact.visible, false);
+  await revealBuyerContact({
+    agentProfileId: richAgent.profile.id,
+    agentUserId: richAgent.user.id,
+    leadPurchaseId: detail!.id,
+  });
+  const revealed = await getPurchasedLeadDetail(
+    richAgent.profile.id,
+    compraRequest.request.id,
+  );
+  assert.ok(revealed!.contact.visible);
+  assert.equal(revealed!.contact.visible && revealed!.contact.phone, compraRequest.user.phone);
 });
 
 test("no se puede cobrar dos veces la misma solicitud al mismo agente", async () => {
@@ -753,6 +767,153 @@ test("revealOwnContact: doble revelación simultánea del mismo método no dupli
     where: { leadPurchaseId: purchase.id, direction: "AGENT_TO_BUYER", method: "PHONE" },
   });
   assert.equal(count, 1);
+});
+
+// ---------- Ver contacto del comprador: revealBuyerContact ----------
+
+function revealParams(
+  agent: { profile: { id: string }; user: { id: string } },
+  leadPurchaseId: string,
+) {
+  return {
+    agentProfileId: agent.profile.id,
+    agentUserId: agent.user.id,
+    leadPurchaseId,
+  };
+}
+
+test("ver contacto: tras comprar, el contacto del comprador no viaja ni en el detalle ni en la lista", async () => {
+  const { agent, buyerReq } = await setupPurchasedLead();
+  const detail = await getPurchasedLeadDetail(agent.profile.id, buyerReq.request.id);
+  assert.deepEqual(detail!.contact, { visible: false, canReveal: true });
+  const list = await getPurchasedLeadsForAgent(agent.profile.id);
+  assert.equal(list.length, 1);
+  assert.equal(list[0].contact.visible, false);
+  for (const payload of [JSON.stringify(detail), JSON.stringify(list)]) {
+    assert.ok(!payload.includes(buyerReq.request.contactPhone), "teléfono oculto");
+    assert.ok(!payload.includes(buyerReq.request.contactEmail!), "correo oculto");
+  }
+});
+
+test("ver contacto: queda registrado quién, cuándo y con qué aviso, y no cambia las devoluciones", async () => {
+  const { agent, buyerReq, purchase } = await setupPurchasedLead();
+  const result = await revealBuyerContact(revealParams(agent, purchase.id));
+  assert.equal(result.revealed, true);
+
+  const events = await prisma.contactRevealEvent.findMany({
+    where: { leadPurchaseId: purchase.id, direction: "BUYER_TO_AGENT" },
+  });
+  assert.deepEqual(events.map((e) => e.method).sort(), ["EMAIL", "PHONE"]);
+  for (const e of events) {
+    assert.equal(e.path, "AGENT_INITIATED");
+    assert.equal(e.revealedByUserId, agent.user.id);
+    assert.equal(e.noticeVersion, BUYER_CONTACT_NOTICE_VERSION);
+  }
+  assert.equal(
+    await prisma.auditLog.count({
+      where: { action: "BUYER_CONTACT_REVEALED", entityId: purchase.id, userId: agent.user.id },
+    }),
+    1,
+  );
+
+  const detail = await getPurchasedLeadDetail(agent.profile.id, buyerReq.request.id);
+  assert.deepEqual(detail!.contact, {
+    visible: true,
+    phone: buyerReq.request.contactPhone,
+    email: buyerReq.request.contactEmail,
+  });
+
+  // Por ahora ver el contacto no bloquea las devoluciones ordinarias.
+  const lp = await prisma.leadPurchase.findUniqueOrThrow({ where: { id: purchase.id } });
+  assert.equal(lp.externalContactRevealedAt, null);
+  await requestRefund({
+    ...revealParams(agent, purchase.id),
+    category: "LEAD_QUALITY",
+    reason: "Número incorrecto",
+  });
+});
+
+test("ver contacto: es idempotente y la doble pulsación simultánea registra una sola vez", async () => {
+  const { agent, purchase } = await setupPurchasedLead();
+  const results = await Promise.all([
+    revealBuyerContact(revealParams(agent, purchase.id)),
+    revealBuyerContact(revealParams(agent, purchase.id)),
+  ]);
+  assert.equal(results.filter((r) => r.revealed).length, 1);
+  assert.deepEqual(await revealBuyerContact(revealParams(agent, purchase.id)), { revealed: false });
+  assert.equal(
+    await prisma.contactRevealEvent.count({
+      where: { leadPurchaseId: purchase.id, direction: "BUYER_TO_AGENT" },
+    }),
+    2,
+  );
+  assert.equal(
+    await prisma.auditLog.count({ where: { action: "BUYER_CONTACT_REVEALED", entityId: purchase.id } }),
+    1,
+  );
+});
+
+test("ver contacto: un agente no puede ver el contacto de un lead que no le pertenece", async () => {
+  const { purchase } = await setupPurchasedLead();
+  const otherAgent = await makeAgent(50);
+  await assert.rejects(revealBuyerContact(revealParams(otherAgent, purchase.id)), PurchaseError);
+  assert.equal(
+    await prisma.contactRevealEvent.count({
+      where: { leadPurchaseId: purchase.id, direction: "BUYER_TO_AGENT" },
+    }),
+    0,
+  );
+});
+
+test("ver contacto: no se puede pedir con una devolución pendiente ni con el lead liberado", async () => {
+  const pending = await setupPurchasedLead();
+  await requestRefund({
+    ...revealParams(pending.agent, pending.purchase.id),
+    category: "LEAD_QUALITY",
+    reason: "Número incorrecto",
+  });
+  await assert.rejects(
+    revealBuyerContact(revealParams(pending.agent, pending.purchase.id)),
+    PurchaseError,
+  );
+  const detail = await getPurchasedLeadDetail(pending.agent.profile.id, pending.buyerReq.request.id);
+  assert.deepEqual(detail!.contact, { visible: false, canReveal: false });
+
+  const released = await setupPurchasedLead();
+  await releaseLead(released.agent.profile.id, released.purchase.id, "Otro");
+  await assert.rejects(
+    revealBuyerContact(revealParams(released.agent, released.purchase.id)),
+    PurchaseError,
+  );
+});
+
+test("ver contacto: quien ya lo vio lo sigue viendo aunque pida una devolución", async () => {
+  const { agent, buyerReq, purchase } = await setupPurchasedLead();
+  await revealBuyerContact(revealParams(agent, purchase.id));
+  await requestRefund({
+    ...revealParams(agent, purchase.id),
+    category: "PLATFORM_ERROR",
+    reason: "Error de la plataforma",
+  });
+  const detail = await getPurchasedLeadDetail(agent.profile.id, buyerReq.request.id);
+  assert.equal(detail!.contact.visible, true);
+});
+
+test("ver contacto: una compra anterior a la activación se ve como siempre y no registra nada", async () => {
+  const { agent, buyerReq, purchase } = await setupPurchasedLead();
+  await prisma.leadPurchase.update({
+    where: { id: purchase.id },
+    data: { purchasedAt: new Date(BUYER_CONTACT_REVEAL_FROM.getTime() - 60_000) },
+  });
+  const detail = await getPurchasedLeadDetail(agent.profile.id, buyerReq.request.id);
+  assert.equal(detail!.contact.visible, true);
+  assert.deepEqual(await revealBuyerContact(revealParams(agent, purchase.id)), { revealed: false });
+  assert.equal(
+    await prisma.contactRevealEvent.count({
+      where: { leadPurchaseId: purchase.id, direction: "BUYER_TO_AGENT" },
+    }),
+    0,
+  );
 });
 
 // ---------- Camino B: requestContactRelease / approve / reject / cancel ----------

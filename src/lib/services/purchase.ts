@@ -12,6 +12,11 @@ import { logEvent } from "@/lib/services/analytics";
 import { logAudit } from "@/lib/services/audit";
 import { getUnlockCost } from "@/lib/services/credits";
 import {
+  BUYER_CONTACT_NOTICE_VERSION,
+  buyerContactMethods,
+  buyerContactRevealRequired,
+} from "@/lib/services/contactAccess";
+import {
   recomputeRequestStatus,
   recordStatusChange,
 } from "@/lib/services/requests";
@@ -220,6 +225,65 @@ export async function revealOwnContact(params: {
       },
       tx,
     );
+  });
+}
+
+// El agente pide ver el contacto del comprador (teléfono y, si lo indicó,
+// correo). Queda registrado con fecha y hora, y es idempotente.
+//
+// A propósito NO fija externalContactRevealedAt: por ahora ver el contacto no
+// cambia las devoluciones. Bloquear las devoluciones ordinarias tras revelar
+// queda para la activación de las reglas nuevas (junto con las apelaciones).
+// Las compras anteriores a BUYER_CONTACT_REVEAL_FROM ya muestran el contacto y
+// no registran nada.
+export async function revealBuyerContact(params: {
+  agentProfileId: string;
+  agentUserId: string;
+  leadPurchaseId: string;
+}): Promise<{ revealed: boolean }> {
+  return prisma.$transaction(async (tx) => {
+    const lp = await lockLeadPurchaseForAgent(tx, params.leadPurchaseId, params.agentProfileId);
+    const detail = await tx.leadPurchase.findUniqueOrThrow({
+      where: { id: params.leadPurchaseId },
+      select: {
+        purchasedAt: true,
+        request: { select: { contactEmail: true } },
+        contactReveals: { where: { direction: "BUYER_TO_AGENT" }, select: { id: true } },
+      },
+    });
+    if (!buyerContactRevealRequired(detail.purchasedAt)) return { revealed: false };
+    if (detail.contactReveals.length > 0) return { revealed: false };
+    if (!MODIFIABLE_BY_LEGACY_ACTIONS.includes(lp.status)) {
+      throw new PurchaseError("No se puede ver el contacto en el estado actual de este lead.");
+    }
+
+    const methods = buyerContactMethods(detail.request);
+    const createdCount = await createRevealEvents(
+      tx,
+      methods.map((method) => ({
+        leadPurchaseId: params.leadPurchaseId,
+        direction: "BUYER_TO_AGENT" as const,
+        method,
+        path: "AGENT_INITIATED" as const,
+        initiatedByUserId: params.agentUserId,
+        authorizedByUserId: params.agentUserId,
+        revealedByUserId: params.agentUserId,
+        noticeVersion: BUYER_CONTACT_NOTICE_VERSION,
+      })),
+    );
+    if (createdCount > 0) {
+      await logAudit(
+        {
+          userId: params.agentUserId,
+          action: "BUYER_CONTACT_REVEALED",
+          entityType: "LeadPurchase",
+          entityId: params.leadPurchaseId,
+          metadata: { methods, noticeVersion: BUYER_CONTACT_NOTICE_VERSION },
+        },
+        tx,
+      );
+    }
+    return { revealed: createdCount > 0 };
   });
 }
 

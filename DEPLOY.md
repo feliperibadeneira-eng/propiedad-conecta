@@ -362,8 +362,13 @@ rol `ADMIN`: eso no demuestra que puedas entrar con ella.
       aprobación.
 - [ ] El agente puede desbloquear un lead (se descuentan los créditos
       correctos: 10 compra / 2 alquiler).
-- [ ] El botón de WhatsApp y el link de email funcionan después del
-      desbloqueo.
+- [ ] Tras desbloquear, en «Mis leads» el contacto del comprador sigue
+      oculto (ni teléfono, ni correo, ni botones de WhatsApp o Email) y
+      aparece el botón «Ver contacto».
+- [ ] Al pulsar «Ver contacto» y confirmar, aparecen el teléfono, el correo y
+      los botones de WhatsApp y Email, en la lista y en el detalle del lead.
+      (Las compras hechas antes del 9 dic 2026 04:00 UTC muestran el contacto
+      como siempre.)
 - [ ] El flujo de devolución de crédito funciona (solicitar → aprobar/
       rechazar desde `/admin/devoluciones`).
 
