@@ -3,6 +3,11 @@ import { hashPassword, verifyPassword, createSession } from "@/lib/auth";
 import { getStartingCredits } from "@/lib/settings";
 import { isDemoEmail } from "@/lib/demoMode";
 import { isBlockedDemoAccount } from "@/lib/devFeatures";
+import {
+  consumeLoginAttempt,
+  loginBlockedMessage,
+  recordLoginSuccess,
+} from "@/lib/services/loginThrottle";
 import type { AgentRegisterInput, BuyerRegisterInput } from "@/lib/validators/auth";
 
 export class AuthError extends Error {}
@@ -94,10 +99,16 @@ export async function registerBuyer(input: BuyerRegisterInput) {
   return user;
 }
 
-export async function loginWithPassword(email: string, password: string) {
-  const user = await prisma.user.findUnique({
-    where: { email: email.trim().toLowerCase() },
-  });
+// Comprueba las credenciales sin crear la sesión. Cada intento se cuenta ANTES
+// de mirar la contraseña (ver loginThrottle.ts); pasado el límite se rechaza sin
+// comprobarla, aunque sea la correcta.
+export async function authenticate(email: string, password: string, ip?: string | null) {
+  const normalized = email.trim().toLowerCase();
+  const attempt = await consumeLoginAttempt({ email: normalized, ip });
+  if (!attempt.allowed) {
+    throw new AuthError(loginBlockedMessage(attempt.retryAfterSeconds));
+  }
+  const user = await prisma.user.findUnique({ where: { email: normalized } });
   if (!user || !user.active || (await isBlockedDemoAccount(user))) {
     throw new AuthError("Email o contraseña incorrectos.");
   }
@@ -105,6 +116,12 @@ export async function loginWithPassword(email: string, password: string) {
   if (!valid) {
     throw new AuthError("Email o contraseña incorrectos.");
   }
+  await recordLoginSuccess({ email: normalized, ip });
+  return user;
+}
+
+export async function loginWithPassword(email: string, password: string, ip?: string | null) {
+  const user = await authenticate(email, password, ip);
   await createSession(user.id);
   return user;
 }
