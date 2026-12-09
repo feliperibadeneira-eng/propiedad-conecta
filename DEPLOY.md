@@ -342,6 +342,12 @@ rol `ADMIN`: eso no demuestra que puedas entrar con ella.
 
 - [ ] La aplicación abre (`/` carga sin error).
 - [ ] Registro/login funciona (crear una cuenta compradora de prueba).
+- [ ] El límite de intentos de ingreso funciona: con la cuenta compradora de
+      prueba, tras 5 contraseñas incorrectas seguidas el siguiente intento
+      muestra «Demasiados intentos fallidos…» aunque la contraseña sea la
+      correcta, y a los 15 minutos vuelve a entrar. Hazlo solo con esa cuenta
+      de prueba: bloquea el correo 15 minutos (no lo pruebes con la de
+      administrador).
 - [ ] Un usuario puede publicar una solicitud (`/buscar`).
 - [ ] La solicitud aparece en el marketplace del agente.
 - [ ] Un agente puede registrarse (`/agente/registro`).

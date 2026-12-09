@@ -1,9 +1,11 @@
 "use server";
 
+import { headers } from "next/headers";
 import { redirect } from "next/navigation";
 import { destroySession } from "@/lib/auth";
 import { loginSchema } from "@/lib/validators/auth";
 import { loginWithPassword, AuthError } from "@/lib/services/authService";
+import { clientIpFromHeaders } from "@/lib/clientIp";
 
 export type LoginState = { error?: string };
 
@@ -19,7 +21,8 @@ export async function loginAction(
     return { error: "Ingresa un email y contraseña válidos." };
   }
   try {
-    const user = await loginWithPassword(parsed.data.email, parsed.data.password);
+    const ip = clientIpFromHeaders(await headers());
+    const user = await loginWithPassword(parsed.data.email, parsed.data.password, ip);
     redirect(
       user.role === "AGENT"
         ? "/dashboard/agent/leads"

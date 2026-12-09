@@ -203,6 +203,18 @@ model Session {
   @@index([userId])
 }
 
+// Contadores del límite de intentos de ingreso (ver loginThrottle.ts). Una fila
+// por clave y ventana: "email:<hash>" o "ip:<hash>". No guarda el correo ni la
+// dirección IP en claro. Se mantiene en la base porque la aplicación corre en
+// funciones sin memoria compartida entre invocaciones.
+model LoginThrottle {
+  key         String   @id
+  failures    Int
+  windowStart DateTime
+
+  @@index([windowStart])
+}
+
 // ---------- Perfiles ----------
 
 model BuyerProfile {
