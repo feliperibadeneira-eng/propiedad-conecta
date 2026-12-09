@@ -360,6 +360,23 @@ rol `ADMIN`: eso no demuestra que puedas entrar con ella.
       desbloqueo.
 - [ ] El flujo de devolución de crédito funciona (solicitar → aprobar/
       rechazar desde `/admin/devoluciones`).
+- [ ] Chat de administrador (sin migración: no hace falta `deploy:authorize`).
+      Desde `/admin/devoluciones`, «Ver conversación y expediente →» abre el
+      caso `/admin/devoluciones/<id>` con solo lectura: reclamo, conversación,
+      historial de estados y contactos revelados, con las horas en Ecuador.
+      Comprueba, con un caso real o de prueba:
+  - [ ] Abrir el caso **no** marca mensajes como leídos: el agente y el comprador
+        siguen viendo sus «mensajes sin leer» igual que antes.
+  - [ ] Cada vez que se abre el caso (y cada página de «Ver mensajes anteriores»)
+        queda una fila `ADMIN_CHAT_VIEWED` en el registro de auditoría con el
+        usuario administrador, la devolución y la cantidad de mensajes, sin el
+        texto de los mensajes.
+  - [ ] Un agente o comprador que pegue la dirección del caso no ve nada (lo
+        redirigen a su panel), y un id de lead o de conversación en lugar del id
+        de la devolución da «no encontrado».
+  - [ ] El aviso «Si se solicita una devolución de este lead, el equipo de
+        administración puede revisar esta conversación.» aparece en el chat del
+        agente y en el del comprador.
 
 ## Qué queda pendiente después de esto
 

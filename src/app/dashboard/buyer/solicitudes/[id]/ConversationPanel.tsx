@@ -12,6 +12,7 @@ import { Button } from "@/components/ui/Button";
 import { inputBase } from "@/components/ui/Field";
 import { formatRelativeTime } from "@/lib/format";
 import { submitKeepingValues } from "@/lib/submitKeepingValues";
+import { CHAT_REVIEW_NOTICE } from "@/lib/chatNotice";
 
 type MessagesPage = Awaited<ReturnType<typeof listConversationMessagesAction>>;
 type ConversationMessage = MessagesPage["messages"][number];
@@ -118,6 +119,7 @@ export function ConversationPanel({
 
       {open && (
         <div className="mt-3">
+          <p className="mb-2 text-xs text-muted-2">{CHAT_REVIEW_NOTICE}</p>
           <div ref={listRef} className="flex max-h-96 flex-col gap-3 overflow-y-auto">
             {messages.length === 0 ? (
               <p className="text-sm text-muted-2">

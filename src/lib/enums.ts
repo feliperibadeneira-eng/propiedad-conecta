@@ -9,6 +9,9 @@ import type {
   PropertyStatus,
   RefundRequestCategory,
   RefundRequestStatus,
+  ContactMethod,
+  ContactRevealDirection,
+  ContactRevealPath,
 } from "@/generated/prisma/enums";
 
 export const OPERATION_TYPE_LABELS: Record<OperationType, string> = {
@@ -116,3 +119,20 @@ export const BUYER_OUTCOME_OPTIONS = [
   { value: "BUYER_CLOSED_FOUND", label: "Ya encontré una propiedad" },
   { value: "KEEP_SEARCHING", label: "Quiero seguir buscando" },
 ] as const;
+
+export const CONTACT_METHOD_LABELS: Record<ContactMethod, string> = {
+  PHONE: "Teléfono",
+  WHATSAPP: "WhatsApp",
+  EMAIL: "Correo",
+  OTHER: "Otro",
+};
+
+export const CONTACT_REVEAL_DIRECTION_LABELS: Record<ContactRevealDirection, string> = {
+  BUYER_TO_AGENT: "Contacto del comprador, visto por el agente",
+  AGENT_TO_BUYER: "Contacto del agente, visto por el comprador",
+};
+
+export const CONTACT_REVEAL_PATH_LABELS: Record<ContactRevealPath, string> = {
+  AGENT_INITIATED: "Lo reveló el agente",
+  BUYER_REQUEST_APPROVED: "Autorizado tras una solicitud",
+};
