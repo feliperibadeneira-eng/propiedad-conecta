@@ -1,3 +1,4 @@
+import { Fragment } from "react";
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { requireAdmin } from "@/lib/auth";
@@ -39,6 +40,25 @@ const ROLE_LABELS: Record<string, string> = {
 
 function leadStatusLabel(value: string): string {
   return (LEAD_PURCHASE_STATUS_LABELS as Record<string, string>)[value] ?? value;
+}
+
+// Separa lo anterior de lo posterior a la solicitud de devolución. Es solo una
+// referencia visual: no es un mensaje y no se guarda nada.
+function RefundMarker({ requestedAt, messagesAfter }: { requestedAt: Date; messagesAfter: number }) {
+  return (
+    <div role="separator" className="my-1 flex items-center gap-3 text-xs font-medium text-warning">
+      <span className="h-px flex-1 bg-warning/40" />
+      <span className="text-center">
+        Aquí se solicitó la devolución · {formatDateTime(requestedAt)} ·{" "}
+        {messagesAfter === 0
+          ? "no hay mensajes posteriores"
+          : messagesAfter === 1
+            ? "1 mensaje posterior"
+            : `${messagesAfter} mensajes posteriores`}
+      </span>
+      <span className="h-px flex-1 bg-warning/40" />
+    </div>
+  );
 }
 
 export default async function AdminRefundCasePage({
@@ -156,29 +176,50 @@ export default async function AdminRefundCasePage({
                   {data.messages.map((m) => {
                     const fromAgent = m.sender.role === "AGENT";
                     return (
-                      <div key={m.id} className={`flex ${fromAgent ? "justify-start" : "justify-end"}`}>
-                        <div
-                          className={`max-w-[80%] px-3.5 py-2.5 text-sm ${
-                            fromAgent ? "bg-surface-hover text-foreground" : "bg-accent text-accent-foreground"
-                          }`}
-                        >
-                          <p className="text-xs font-medium opacity-80">
-                            {m.sender.name} · {ROLE_LABELS[m.sender.role] ?? m.sender.role}
-                          </p>
-                          <p className="whitespace-pre-wrap break-words">
-                            {m.type === "TEXT"
-                              ? m.body
-                              : m.propertyShare?.property
-                                ? `Compartió la propiedad «${m.propertyShare.property.title}» (${formatUSD(
-                                    m.propertyShare.property.price,
-                                  )}, ${m.propertyShare.property.ciudad}).`
-                                : "Compartió una propiedad que ya no está disponible."}
-                          </p>
-                          <p className="mt-1 text-[11px] opacity-70">{formatDateTime(m.createdAt)}</p>
+                      <Fragment key={m.id}>
+                        {m.id === data.refundMarker.beforeMessageId && (
+                          <RefundMarker
+                            requestedAt={refund.requestedAt}
+                            messagesAfter={data.refundMarker.messagesAfterRequest}
+                          />
+                        )}
+                        <div className={`flex ${fromAgent ? "justify-start" : "justify-end"}`}>
+                          <div
+                            className={`max-w-[80%] px-3.5 py-2.5 text-sm ${
+                              fromAgent ? "bg-surface-hover text-foreground" : "bg-accent text-accent-foreground"
+                            }`}
+                          >
+                            <p className="text-xs font-medium opacity-80">
+                              {m.sender.name} · {ROLE_LABELS[m.sender.role] ?? m.sender.role}
+                            </p>
+                            <p className="whitespace-pre-wrap break-words">
+                              {m.type === "TEXT"
+                                ? m.body
+                                : m.propertyShare?.property
+                                  ? `Compartió la propiedad «${m.propertyShare.property.title}» (${formatUSD(
+                                      m.propertyShare.property.price,
+                                    )}, ${m.propertyShare.property.ciudad}).`
+                                  : "Compartió una propiedad que ya no está disponible."}
+                            </p>
+                            {m.type === "PROPERTY_SHARE" && m.body && (
+                              <p className="mt-1 whitespace-pre-wrap break-words">{m.body}</p>
+                            )}
+                            {m.propertyModifiedAfterShareAt && (
+                              <p className="mt-1 text-xs font-medium text-warning">
+                                Ojo: la propiedad se modificó el {formatDateTime(m.propertyModifiedAfterShareAt)},
+                                después de compartirse. Los datos de arriba son los de hoy y pueden no
+                                coincidir con lo que se compartió.
+                              </p>
+                            )}
+                            <p className="mt-1 text-[11px] opacity-70">{formatDateTime(m.createdAt)}</p>
+                          </div>
                         </div>
-                      </div>
+                      </Fragment>
                     );
                   })}
+                  {data.refundMarker.atEnd && (
+                    <RefundMarker requestedAt={refund.requestedAt} messagesAfter={0} />
+                  )}
                 </div>
               )}
             </>

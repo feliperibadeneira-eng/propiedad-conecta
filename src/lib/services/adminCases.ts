@@ -15,6 +15,11 @@
 //    no se puede registrar el acceso, no se entrega nada. El registro no guarda
 //    texto de los mensajes.
 //  - El administrador ve el original completo (decisión 8).
+//  - Integridad: el expediente muestra la conversación tal como quedó guardada,
+//    nada de lo que se calcula aquí la modifica, y marca dónde se pidió la
+//    devolución para distinguir lo anterior de lo posterior. Una propiedad
+//    compartida se enseña con sus datos de hoy; si cambió después de
+//    compartirse, se avisa con la fecha del cambio.
 import { prisma } from "@/lib/db";
 import { logAudit } from "@/lib/services/audit";
 
@@ -100,6 +105,24 @@ export async function getRefundCaseForAdmin(params: {
     let page: Awaited<ReturnType<typeof readMessages>> = { messages: [], olderCursor: null };
     if (conversation) page = await readMessages(tx, conversation.id, cursor, limit);
 
+    // Dónde se pidió la devolución dentro de la conversación: justo antes del
+    // primer mensaje enviado desde ese momento (mismo orden que la paginación:
+    // fecha y luego id). Sin mensajes posteriores, la marca va al final de la
+    // última página. Solo lecturas: no toca ningún mensaje.
+    let firstAfterRequestId: string | null = null;
+    let messagesAfterRequest = 0;
+    if (conversation) {
+      const firstAfter = await tx.conversationMessage.findFirst({
+        where: { conversationId: conversation.id, createdAt: { gte: refund.requestedAt } },
+        orderBy: [{ createdAt: "asc" }, { id: "asc" }],
+        select: { id: true },
+      });
+      firstAfterRequestId = firstAfter?.id ?? null;
+      messagesAfterRequest = await tx.conversationMessage.count({
+        where: { conversationId: conversation.id, createdAt: { gte: refund.requestedAt } },
+      });
+    }
+
     const statusHistory = await tx.leadStatusHistory.findMany({
       where: { leadPurchaseId: lead.id },
       orderBy: [{ createdAt: "asc" }, { id: "asc" }],
@@ -168,8 +191,25 @@ export async function getRefundCaseForAdmin(params: {
         buyer: lead.request.buyer.user,
       },
       hasConversation: conversation !== null,
-      messages: page.messages,
+      messages: page.messages.map((m) => ({
+        ...m,
+        // Fecha del último cambio de la propiedad compartida, solo si fue
+        // posterior al mensaje: lo que se enseña de ella es lo de hoy.
+        propertyModifiedAfterShareAt:
+          m.type === "PROPERTY_SHARE" &&
+          m.propertyShare?.property &&
+          m.propertyShare.property.updatedAt.getTime() > m.createdAt.getTime()
+            ? m.propertyShare.property.updatedAt
+            : null,
+      })),
       olderCursor: page.olderCursor,
+      refundMarker: {
+        // La marca se dibuja antes de este mensaje, si está en la página.
+        beforeMessageId: firstAfterRequestId,
+        // Sin mensajes posteriores: va al final, solo en la última página.
+        atEnd: conversation !== null && firstAfterRequestId === null && cursor === null,
+        messagesAfterRequest,
+      },
       statusHistory: statusHistory.map((h) => ({
         id: h.id,
         fromStatus: h.fromStatus,
@@ -217,7 +257,7 @@ async function readMessages(
     include: {
       sender: { select: { id: true, name: true, role: true } },
       propertyShare: {
-        select: { property: { select: { id: true, title: true, price: true, ciudad: true } } },
+        select: { property: { select: { id: true, title: true, price: true, ciudad: true, updatedAt: true } } },
       },
     },
   });
