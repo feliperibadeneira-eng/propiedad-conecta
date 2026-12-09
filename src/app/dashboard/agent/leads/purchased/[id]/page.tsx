@@ -33,6 +33,7 @@ import { listEvidenceForAgent, occupiesQuota } from "@/lib/services/evidence";
 import { isEvidenceStorageAvailable } from "@/lib/storage";
 import { EvidenceList } from "@/components/EvidenceList";
 import { EvidenceUploader } from "@/components/EvidenceUploader";
+import { REFUND_PHOTO_CONTACT_RULE } from "@/lib/photoContactNotice";
 
 export const dynamic = "force-dynamic";
 
@@ -242,7 +243,7 @@ export default async function PurchasedLeadDetailPage({
             puedes solicitar la devolución del crédito utilizado para este
             lead. La garantía únicamente cubre que el usuario no haya
             respondido — no garantiza que comprará, agendará una visita o
-            cerrará una venta.
+            cerrará una venta. {REFUND_PHOTO_CONTACT_RULE}
           </p>
           {purchase.status === "REFUND_REQUESTED" ? (
             <p className="mt-4 text-sm text-muted-2">

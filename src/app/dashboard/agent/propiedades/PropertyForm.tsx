@@ -14,6 +14,7 @@ import { PROPERTY_TYPE_LABELS } from "@/lib/enums";
 import { MAX_IMAGES_PER_PROPERTY } from "@/lib/propertyPhotoRules";
 import { submitKeepingValues } from "@/lib/submitKeepingValues";
 import { PhotoPicker } from "./PhotoPicker";
+import { PhotoContactNotice } from "./PhotoContactNotice";
 import type { OperationType, PropertyType } from "@/generated/prisma/enums";
 
 const initialState: PropertyFormState = {};
@@ -205,6 +206,7 @@ export function PropertyForm({
       {mode === "create" && (
         <Card className="space-y-3 p-6">
           <h2 className="font-semibold">Fotos</h2>
+          <PhotoContactNotice />
           <PhotoPicker name="photos" maxFiles={MAX_IMAGES_PER_PROPERTY} />
         </Card>
       )}
