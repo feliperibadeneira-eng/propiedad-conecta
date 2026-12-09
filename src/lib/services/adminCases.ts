@@ -141,6 +141,17 @@ export async function getRefundCaseForAdmin(params: {
       include: { revealedBy: { select: { id: true, name: true, role: true } } },
     });
 
+    // Propiedades que figuran como compartidas pero no tienen mensaje en el chat:
+    // se compartieron antes de que el envío dejara mensaje y copia. De ellas no hay
+    // copia de lo que vio el comprador, así que se muestran con los datos de hoy.
+    // Solo lectura, y solo las de este lead.
+    const unannouncedShares = await tx.propertyShare.findMany({
+      where: { leadPurchaseId: lead.id, messages: { none: {} } },
+      orderBy: [{ sentAt: "asc" }, { id: "asc" }],
+      take: 100,
+      select: { id: true, sentAt: true, property: { select: PROPERTY_SNAPSHOT_SELECT } },
+    });
+
     // LeadStatusHistory guarda el id de quien hizo el cambio sin relación con User.
     const changerIds = [
       ...new Set(statusHistory.map((h) => h.changedByUserId).filter((id): id is string => !!id)),
@@ -208,6 +219,7 @@ export async function getRefundCaseForAdmin(params: {
         atEnd: conversation !== null && firstAfterRequestId === null && cursor === null,
         messagesAfterRequest,
       },
+      sharesWithoutMessage: unannouncedShares.map(toUnannouncedShare),
       statusHistory: statusHistory.map((h) => ({
         id: h.id,
         fromStatus: h.fromStatus,
@@ -240,6 +252,36 @@ export type SharedPropertyView = {
   changes: PropertyChange[];
   propertyGone: boolean;
 };
+
+// Una propiedad compartida que no tiene mensaje en el chat (ver arriba). `title`,
+// `price` y `ciudad` son los de hoy; `modifiedAfterShareAt` es la fecha del último
+// cambio de la propiedad si fue posterior al envío.
+export type UnannouncedShareView = {
+  id: string;
+  sentAt: Date;
+  title: string | null;
+  price: string | null;
+  ciudad: string | null;
+  propertyGone: boolean;
+  modifiedAfterShareAt: Date | null;
+};
+
+function toUnannouncedShare(row: {
+  id: string;
+  sentAt: Date;
+  property: { title: string; price: { toFixed(digits: number): string }; ciudad: string; updatedAt: Date } | null;
+}): UnannouncedShareView {
+  const live = row.property;
+  return {
+    id: row.id,
+    sentAt: row.sentAt,
+    title: live?.title ?? null,
+    price: live ? live.price.toFixed(2) : null,
+    ciudad: live?.ciudad ?? null,
+    propertyGone: live === null,
+    modifiedAfterShareAt: live && live.updatedAt.getTime() > row.sentAt.getTime() ? live.updatedAt : null,
+  };
+}
 
 type MessageRow = Awaited<ReturnType<typeof readMessages>>["messages"][number];
 

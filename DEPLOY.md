@@ -378,6 +378,11 @@ rol `ADMIN`: eso no demuestra que puedas entrar con ella.
       Comprueba, con un caso real o de prueba:
   - [ ] Abrir el caso **no** marca mensajes como leídos: el agente y el comprador
         siguen viendo sus «mensajes sin leer» igual que antes.
+  - [ ] Si el lead tiene una propiedad compartida que no figura en el chat (se
+        compartió antes de que el envío dejara mensaje y copia), el caso la
+        muestra en «Propiedades compartidas sin mensaje en el chat» con los datos
+        de hoy y, si la propiedad cambió después de compartirse, el aviso con la
+        fecha del cambio. Si no hay ninguna, esa sección no aparece.
   - [ ] Cada vez que se abre el caso (y cada página de «Ver mensajes anteriores»)
         queda una fila `ADMIN_CHAT_VIEWED` en el registro de auditoría con el
         usuario administrador, la devolución y la cantidad de mensajes, sin el
