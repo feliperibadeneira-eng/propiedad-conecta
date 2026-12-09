@@ -851,18 +851,23 @@ model Conversation {
 // evita que un borrado futuro corrompa en silencio el historial de
 // mensajes.
 model ConversationMessage {
-  id              String                  @id @default(uuid())
-  conversationId  String
-  senderUserId    String
-  type            ConversationMessageType @default(TEXT)
-  body            String?
-  propertyShareId String?
-  createdAt       DateTime                @default(now())
+  id               String                  @id @default(uuid())
+  conversationId   String
+  senderUserId     String
+  type             ConversationMessageType @default(TEXT)
+  body             String?
+  propertyShareId  String?
+  createdAt        DateTime                @default(now())
   // Fase 1 de chat en tiempo real: sin ambigüedad de "leído por quién"
   // porque cada Conversation tiene exactamente 2 participantes (el agente y
   // el comprador del LeadPurchase ancla) — un mensaje nunca necesita más de
   // una marca de lectura. Null = no leído todavía por el destinatario.
-  readAt          DateTime?
+  readAt           DateTime?
+  // Solo mensajes PROPERTY_SHARE nuevos: copia de la propiedad tal como se
+  // compartió (ver src/lib/propertySnapshot.ts). Se escribe una sola vez, al
+  // crear el mensaje, y la aplicación no la modifica. Null en los mensajes
+  // anteriores, que se muestran con los datos actuales de la propiedad.
+  propertySnapshot Json?
 
   conversation  Conversation   @relation(fields: [conversationId], references: [id], onDelete: Cascade)
   sender        User           @relation(fields: [senderUserId], references: [id])

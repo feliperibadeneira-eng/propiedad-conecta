@@ -18,10 +18,18 @@
 //  - Integridad: el expediente muestra la conversación tal como quedó guardada,
 //    nada de lo que se calcula aquí la modifica, y marca dónde se pidió la
 //    devolución para distinguir lo anterior de lo posterior. Una propiedad
-//    compartida se enseña con sus datos de hoy; si cambió después de
-//    compartirse, se avisa con la fecha del cambio.
+//    compartida se enseña tal como estaba al compartirse (copia guardada en el
+//    mensaje) y se avisa de lo que cambió desde entonces. Los mensajes
+//    anteriores a las copias no la tienen: se enseñan con los datos de hoy y,
+//    si la propiedad cambió después, con la fecha del cambio.
 import { prisma } from "@/lib/db";
 import { logAudit } from "@/lib/services/audit";
+import {
+  describePropertyChanges,
+  parsePropertySnapshot,
+  PROPERTY_SNAPSHOT_SELECT,
+  type PropertyChange,
+} from "@/lib/propertySnapshot";
 
 export class AdminCaseError extends Error {}
 
@@ -191,17 +199,7 @@ export async function getRefundCaseForAdmin(params: {
         buyer: lead.request.buyer.user,
       },
       hasConversation: conversation !== null,
-      messages: page.messages.map((m) => ({
-        ...m,
-        // Fecha del último cambio de la propiedad compartida, solo si fue
-        // posterior al mensaje: lo que se enseña de ella es lo de hoy.
-        propertyModifiedAfterShareAt:
-          m.type === "PROPERTY_SHARE" &&
-          m.propertyShare?.property &&
-          m.propertyShare.property.updatedAt.getTime() > m.createdAt.getTime()
-            ? m.propertyShare.property.updatedAt
-            : null,
-      })),
+      messages: page.messages.map(toAdminMessage),
       olderCursor: page.olderCursor,
       refundMarker: {
         // La marca se dibuja antes de este mensaje, si está en la página.
@@ -228,6 +226,61 @@ export async function getRefundCaseForAdmin(params: {
       })),
     };
   });
+}
+
+// Lo que el administrador ve de una propiedad compartida.
+//  - "snapshot": los datos guardados al compartirla, más lo que cambió desde entonces.
+//  - "current": mensaje anterior a las copias; son los datos de hoy.
+export type SharedPropertyView = {
+  source: "snapshot" | "current";
+  title: string;
+  price: string;
+  ciudad: string;
+  capturedAt: Date | null;
+  changes: PropertyChange[];
+  propertyGone: boolean;
+};
+
+type MessageRow = Awaited<ReturnType<typeof readMessages>>["messages"][number];
+
+// Convierte una fila leída en lo que se entrega. Solo lee: no escribe nada.
+function toAdminMessage(row: MessageRow) {
+  const { propertySnapshot, ...m } = row;
+  const live = m.propertyShare?.property ?? null;
+  const snapshot = m.type === "PROPERTY_SHARE" ? parsePropertySnapshot(propertySnapshot) : null;
+
+  let sharedProperty: SharedPropertyView | null = null;
+  if (snapshot) {
+    sharedProperty = {
+      source: "snapshot",
+      title: snapshot.title,
+      price: snapshot.price,
+      ciudad: snapshot.ciudad,
+      capturedAt: new Date(snapshot.capturedAt),
+      changes: live ? describePropertyChanges(snapshot, live) : [],
+      propertyGone: live === null,
+    };
+  } else if (m.type === "PROPERTY_SHARE" && live) {
+    sharedProperty = {
+      source: "current",
+      title: live.title,
+      price: live.price.toFixed(2),
+      ciudad: live.ciudad,
+      capturedAt: null,
+      changes: [],
+      propertyGone: false,
+    };
+  }
+
+  return {
+    ...m,
+    sharedProperty,
+    // Solo sin copia: fecha del último cambio de la propiedad, si fue posterior
+    // al mensaje (lo que se enseña de ella es lo de hoy). Con copia, el aviso
+    // son las diferencias concretas de `sharedProperty.changes`.
+    propertyModifiedAfterShareAt:
+      !snapshot && live && live.updatedAt.getTime() > m.createdAt.getTime() ? live.updatedAt : null,
+  };
 }
 
 type Reader = Pick<typeof prisma, "conversationMessage">;
@@ -257,7 +310,7 @@ async function readMessages(
     include: {
       sender: { select: { id: true, name: true, role: true } },
       propertyShare: {
-        select: { property: { select: { id: true, title: true, price: true, ciudad: true, updatedAt: true } } },
+        select: { property: { select: PROPERTY_SNAPSHOT_SELECT } },
       },
     },
   });

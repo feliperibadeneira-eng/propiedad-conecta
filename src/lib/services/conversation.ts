@@ -1,5 +1,6 @@
 import { prisma } from "@/lib/db";
 import { shareProperty, SHARED_PROPERTY_SELECT } from "@/lib/services/propertyShares";
+import { buildPropertySnapshot, PROPERTY_SNAPSHOT_SELECT, snapshotForStorage } from "@/lib/propertySnapshot";
 import {
   sendTextMessageSchema,
   sendPropertyShareMessageSchema,
@@ -7,6 +8,11 @@ import {
 import { detectPossibleContactInfo, type ContactDetectionType } from "@/lib/contactDetection";
 
 export class ConversationError extends Error {}
+
+// La copia de la propiedad (propertySnapshot) es para la revisión del
+// administrador. Las partes no la necesitan, así que no sale en lo que se
+// envía a su navegador.
+const PARTY_OMIT = { propertySnapshot: true } as const;
 
 // Solo BLOCK: WARN/REVIEW (teléfonos, secuencias sospechosas) se dejan
 // pasar a propósito — colisionan demasiado con precios/fechas/códigos del
@@ -135,6 +141,7 @@ async function listMessagesPage(
       sender: { select: SENDER_SELECT },
       propertyShare: { include: { property: { select: SHARED_PROPERTY_SELECT } } },
     },
+    omit: PARTY_OMIT,
   });
 
   const hasMore = rows.length > limit;
@@ -188,6 +195,7 @@ async function listMessagesAfter(conversationId: string, after: MessageCursor | 
       sender: { select: SENDER_SELECT },
       propertyShare: { include: { property: { select: SHARED_PROPERTY_SELECT } } },
     },
+    omit: PARTY_OMIT,
   });
 }
 
@@ -369,6 +377,7 @@ export async function sendTextMessageAsAgent(params: {
       body,
     },
     include: { sender: { select: SENDER_SELECT } },
+    omit: PARTY_OMIT,
   });
 }
 
@@ -390,6 +399,7 @@ export async function sendTextMessageAsBuyer(params: {
       body,
     },
     include: { sender: { select: SENDER_SELECT } },
+    omit: PARTY_OMIT,
   });
 }
 
@@ -442,17 +452,33 @@ export async function sendPropertyShareMessage(params: {
   // en ConversationError solo perdería esa especificidad.
   const share = await shareProperty(params.agentProfileId, params.leadPurchaseId, parsed.data.propertyId);
 
-  return prisma.conversationMessage.create({
-    data: {
-      conversationId: conversation.id,
-      senderUserId: params.agentUserId,
-      type: "PROPERTY_SHARE",
-      body: parsed.data.body || null,
-      propertyShareId: share.id,
-    },
-    include: {
-      sender: { select: SENDER_SELECT },
-      propertyShare: { include: { property: { select: SHARED_PROPERTY_SELECT } } },
-    },
+  // Integridad: el mensaje guarda una copia de la propiedad tal como está en
+  // este momento, porque el agente puede editarla después. La copia se lee y el
+  // mensaje se crea en la misma transacción, así que lo guardado es exactamente
+  // el estado que acompaña al mensaje. Se escribe una vez y nada la modifica.
+  return prisma.$transaction(async (tx) => {
+    const property = await tx.property.findFirst({
+      where: { id: parsed.data.propertyId, agentId: params.agentProfileId },
+      select: PROPERTY_SNAPSHOT_SELECT,
+    });
+    return tx.conversationMessage.create({
+      data: {
+        conversationId: conversation.id,
+        senderUserId: params.agentUserId,
+        type: "PROPERTY_SHARE",
+        body: parsed.data.body || null,
+        propertyShareId: share.id,
+        // Si la propiedad ya no se encuentra (no debería pasar: acaba de validarse),
+        // el mensaje se guarda igual, sin copia.
+        ...(property
+          ? { propertySnapshot: snapshotForStorage(buildPropertySnapshot(property, new Date())) }
+          : {}),
+      },
+      include: {
+        sender: { select: SENDER_SELECT },
+        propertyShare: { include: { property: { select: SHARED_PROPERTY_SELECT } } },
+      },
+      omit: PARTY_OMIT,
+    });
   });
 }

@@ -195,21 +195,62 @@ export default async function AdminRefundCasePage({
                             <p className="whitespace-pre-wrap break-words">
                               {m.type === "TEXT"
                                 ? m.body
-                                : m.propertyShare?.property
-                                  ? `Compartió la propiedad «${m.propertyShare.property.title}» (${formatUSD(
-                                      m.propertyShare.property.price,
-                                    )}, ${m.propertyShare.property.ciudad}).`
+                                : m.sharedProperty
+                                  ? `Compartió la propiedad «${m.sharedProperty.title}» (${formatUSD(
+                                      m.sharedProperty.price,
+                                    )}, ${m.sharedProperty.ciudad}).`
                                   : "Compartió una propiedad que ya no está disponible."}
                             </p>
                             {m.type === "PROPERTY_SHARE" && m.body && (
                               <p className="mt-1 whitespace-pre-wrap break-words">{m.body}</p>
                             )}
-                            {m.propertyModifiedAfterShareAt && (
-                              <p className="mt-1 text-xs font-medium text-warning">
-                                Ojo: la propiedad se modificó el {formatDateTime(m.propertyModifiedAfterShareAt)},
-                                después de compartirse. Los datos de arriba son los de hoy y pueden no
-                                coincidir con lo que se compartió.
-                              </p>
+                            {m.sharedProperty?.source === "snapshot" && (
+                              <>
+                                <p className="mt-1 text-xs opacity-70">
+                                  Datos guardados al compartirse
+                                  {m.sharedProperty.capturedAt
+                                    ? ` (${formatDateTime(m.sharedProperty.capturedAt)})`
+                                    : ""}
+                                  .
+                                </p>
+                                {m.sharedProperty.propertyGone && (
+                                  <p className="mt-1 text-xs font-medium text-warning">
+                                    La propiedad ya no existe.
+                                  </p>
+                                )}
+                                {!m.sharedProperty.propertyGone && m.sharedProperty.changes.length === 0 && (
+                                  <p className="mt-1 text-xs opacity-70">
+                                    No ha cambiado desde que se compartió.
+                                  </p>
+                                )}
+                                {m.sharedProperty.changes.length > 0 && (
+                                  <div className="mt-1 text-xs font-medium text-warning">
+                                    <p>La propiedad cambió después de compartirse:</p>
+                                    <ul className="mt-0.5 list-disc pl-4">
+                                      {m.sharedProperty.changes.map((c) => (
+                                        <li key={c.label}>
+                                          {c.label}: {c.before} → {c.after}
+                                        </li>
+                                      ))}
+                                    </ul>
+                                  </div>
+                                )}
+                              </>
+                            )}
+                            {m.sharedProperty?.source === "current" && (
+                              <>
+                                <p className="mt-1 text-xs opacity-70">
+                                  Mensaje anterior a que se guardaran copias de lo compartido: se muestran los datos
+                                  de hoy.
+                                </p>
+                                {m.propertyModifiedAfterShareAt && (
+                                  <p className="mt-1 text-xs font-medium text-warning">
+                                    Ojo: la propiedad se modificó el{" "}
+                                    {formatDateTime(m.propertyModifiedAfterShareAt)}, después de compartirse. Los
+                                    datos de arriba pueden no coincidir con lo que se compartió.
+                                  </p>
+                                )}
+                              </>
                             )}
                             <p className="mt-1 text-[11px] opacity-70">{formatDateTime(m.createdAt)}</p>
                           </div>
