@@ -19,6 +19,7 @@ import {
   countUnreadMessagesForAgent,
 } from "./conversation";
 import { createProperty, updateProperty } from "./properties";
+import { shareProperty } from "./propertyShares";
 import { Prisma } from "@/generated/prisma/client";
 import { parsePropertySnapshot } from "@/lib/propertySnapshot";
 import {
@@ -824,4 +825,86 @@ test("el comentario que el agente escribe al compartir una propiedad llega al ad
   const shown = data.messages.find((m) => m.id === message.id)!;
   assert.equal(shown.type, "PROPERTY_SHARE");
   assert.equal(shown.body, "Esta tiene 3 habitaciones.");
+});
+
+// ---------- Propiedades compartidas sin mensaje en el chat ----------
+//
+// Se compartieron antes de que el envío dejara mensaje y copia (el registro de
+// «compartida» existe, el mensaje no). Se simulan con shareProperty a secas.
+
+async function shareWithoutMessage(c: Case) {
+  const property = await createProperty(c.agentProfile.id, BASE_PROPERTY);
+  await sleep(20);
+  const share = await shareProperty(c.agentProfile.id, c.purchase.id, property.id);
+  await sleep(20);
+  return { property, share };
+}
+
+test("una propiedad compartida sin mensaje en el chat aparece aparte, con los datos de hoy", async () => {
+  const admin = await makeUser("ADMIN");
+  const c = await makeCase();
+  const { share } = await shareWithoutMessage(c);
+  const refund = await openRefund(c);
+
+  const data = await getRefundCaseForAdmin({ adminUserId: admin.id, refundRequestId: refund.id });
+  assert.equal(data.sharesWithoutMessage.length, 1);
+  const shown = data.sharesWithoutMessage[0];
+  assert.equal(shown.id, share.id);
+  assert.equal(shown.title, "Departamento original");
+  assert.equal(shown.price, "120000.00");
+  assert.equal(shown.ciudad, "Quito");
+  assert.equal(shown.propertyGone, false);
+  assert.equal(shown.modifiedAfterShareAt, null, "no cambió desde que se compartió");
+  assert.equal(shown.sentAt.getTime(), share.sentAt.getTime());
+});
+
+test("si la propiedad se editó después de compartirse, se avisa con la fecha del cambio", async () => {
+  const admin = await makeUser("ADMIN");
+  const c = await makeCase();
+  const { property, share } = await shareWithoutMessage(c);
+  const refund = await openRefund(c);
+
+  const edited = await updateProperty(c.agentProfile.id, property.id, EDITED);
+
+  const data = await getRefundCaseForAdmin({ adminUserId: admin.id, refundRequestId: refund.id });
+  const shown = data.sharesWithoutMessage[0];
+  assert.equal(shown.title, "Departamento distinto", "se muestran los datos de hoy");
+  assert.equal(shown.modifiedAfterShareAt?.getTime(), edited.updatedAt.getTime());
+  assert.ok(shown.modifiedAfterShareAt!.getTime() > share.sentAt.getTime());
+});
+
+test("una propiedad compartida con mensaje en el chat no se repite en esa sección", async () => {
+  const admin = await makeUser("ADMIN");
+  const c = await makeCase();
+  await shareOne(c);
+  const refund = await openRefund(c);
+
+  const data = await getRefundCaseForAdmin({ adminUserId: admin.id, refundRequestId: refund.id });
+  assert.deepEqual(data.sharesWithoutMessage, []);
+});
+
+test("si la propiedad compartida sin mensaje se borró, figura como inexistente", async () => {
+  const admin = await makeUser("ADMIN");
+  const c = await makeCase();
+  const { property } = await shareWithoutMessage(c);
+  const refund = await openRefund(c);
+  await prisma.property.delete({ where: { id: property.id } });
+
+  const data = await getRefundCaseForAdmin({ adminUserId: admin.id, refundRequestId: refund.id });
+  const shown = data.sharesWithoutMessage[0];
+  assert.equal(shown.propertyGone, true);
+  assert.equal(shown.title, null);
+  assert.equal(shown.price, null);
+  assert.equal(shown.modifiedAfterShareAt, null);
+});
+
+test("solo salen las propiedades compartidas de este caso, no las de otros leads", async () => {
+  const admin = await makeUser("ADMIN");
+  const mine = await makeCase();
+  const other = await makeCase();
+  await shareWithoutMessage(other);
+  const refund = await openRefund(mine);
+
+  const data = await getRefundCaseForAdmin({ adminUserId: admin.id, refundRequestId: refund.id });
+  assert.deepEqual(data.sharesWithoutMessage, []);
 });

@@ -267,6 +267,35 @@ export default async function AdminRefundCasePage({
           )}
         </Card>
 
+        {data.sharesWithoutMessage.length > 0 && (
+          <Card className="mt-6 p-5">
+            <h2 className="font-semibold">Propiedades compartidas sin mensaje en el chat</h2>
+            <p className="mt-1 text-sm text-muted">
+              Se compartieron antes de que el envío dejara en el chat un mensaje con la copia de lo
+              compartido. Se muestran con los datos de hoy, que pueden no coincidir con lo que vio el
+              comprador.
+            </p>
+            <ul className="mt-3 space-y-2 text-sm">
+              {data.sharesWithoutMessage.map((s) => (
+                <li key={s.id} className="border border-border p-3">
+                  <p className="font-medium">
+                    {s.propertyGone
+                      ? "La propiedad ya no existe."
+                      : `${s.title} (${formatUSD(s.price ?? "0")}, ${s.ciudad})`}
+                  </p>
+                  <p className="mt-1 text-xs text-muted-2">Compartida el {formatDateTime(s.sentAt)}</p>
+                  {s.modifiedAfterShareAt && (
+                    <p className="mt-1 text-xs font-medium text-warning">
+                      Ojo: la propiedad se modificó el {formatDateTime(s.modifiedAfterShareAt)}, después de
+                      compartirse. Los datos de arriba pueden no coincidir con lo que se compartió.
+                    </p>
+                  )}
+                </li>
+              ))}
+            </ul>
+          </Card>
+        )}
+
         <Card className="mt-6 p-5">
           <h2 className="font-semibold">Historial de estados del lead</h2>
           {data.statusHistory.length === 0 ? (
