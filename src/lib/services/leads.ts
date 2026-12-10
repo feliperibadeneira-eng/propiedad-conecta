@@ -191,6 +191,24 @@ const CONTACT_REVEALS_SELECT = {
   select: { direction: true, method: true },
 };
 
+// Solicitud de contacto externo del comprador que espera la respuesta del agente
+// (máximo una por compra). Sin datos del comprador: solo el id y cuándo la hizo.
+const PENDING_CONTACT_REQUEST_SELECT = {
+  where: { status: "PENDING" as const },
+  select: { id: true, requestedAt: true },
+  take: 1,
+};
+
+// Los medios propios que el agente puede compartir al aprobar una solicitud.
+// Es SU contacto: se muestra en el diálogo para que vea exactamente qué comparte.
+export async function getAgentOwnContact(agentProfileId: string) {
+  const agent = await prisma.agentProfile.findUniqueOrThrow({
+    where: { id: agentProfileId },
+    select: { whatsapp: true, user: { select: { phone: true, email: true } } },
+  });
+  return { phone: agent.user.phone, whatsapp: agent.whatsapp, email: agent.user.email };
+}
+
 // Usado por la página de detalle de "Mis leads", cuyo :id es el requestId
 // (así lo arma la success_url de Stripe, antes de que exista el LeadPurchase).
 export async function getPurchasedLeadDetail(
@@ -199,7 +217,12 @@ export async function getPurchasedLeadDetail(
 ) {
   const purchase = await prisma.leadPurchase.findUnique({
     where: { requestId_agentId: { requestId, agentId: agentProfileId } },
-    include: { request: true, payment: true, contactReveals: CONTACT_REVEALS_SELECT },
+    include: {
+      request: true,
+      payment: true,
+      contactReveals: CONTACT_REVEALS_SELECT,
+      contactReleaseRequests: PENDING_CONTACT_REQUEST_SELECT,
+    },
   });
   // El contacto del comprador solo sale por `contact` (ver contactAccess.ts).
   return purchase ? withAgentContactGate(purchase) : null;
@@ -212,6 +235,7 @@ export async function getPurchasedLeadsForAgent(agentProfileId: string) {
       request: true,
       exchange: true,
       contactReveals: CONTACT_REVEALS_SELECT,
+      contactReleaseRequests: PENDING_CONTACT_REQUEST_SELECT,
     },
     orderBy: { purchasedAt: "desc" },
   });

@@ -115,8 +115,19 @@ export async function getBuyerRequestDetail(
       features: true,
       purchases: {
         include: {
-          agent: { include: { user: true } },
+          // Solo lo que buyerAgentContactView necesita. El contacto del agente NO se
+          // entrega tal cual a la pantalla del comprador: depende de lo que el agente
+          // haya aprobado (ver contactAccess.ts).
+          agent: {
+            select: { company: true, whatsapp: true, user: { select: { name: true, phone: true, email: true } } },
+          },
           exchange: true,
+          contactReveals: { where: { direction: "AGENT_TO_BUYER" }, select: { method: true } },
+          contactReleaseRequests: {
+            orderBy: { requestedAt: "desc" },
+            take: 1,
+            select: { id: true, status: true, decidedAt: true },
+          },
           // Cuántas devoluciones tiene el lead: con alguna, el comprador ve la
           // versión compartida de las propiedades y no la actual (ver
           // buyerSharedProperties.ts).
