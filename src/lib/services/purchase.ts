@@ -1276,7 +1276,7 @@ export async function requestRefund(params: {
     });
     if (existingRejectedSameCategory) {
       throw new PurchaseError(
-        "Ya se rechazó una solicitud de esta categoría para este lead. Si corresponde, elegí otra categoría.",
+        "Ya se rechazó una solicitud de esta categoría para este lead. Si corresponde, elige otra categoría.",
       );
     }
 
@@ -1292,7 +1292,7 @@ export async function requestRefund(params: {
       data: { status: "REFUND_REQUESTED", refundRequestedAt: new Date() },
     });
     if (cas.count === 0) {
-      throw new PurchaseError("El estado del lead cambió, intentá de nuevo.");
+      throw new PurchaseError("El estado del lead cambió, intenta de nuevo.");
     }
 
     let row;

@@ -4,6 +4,7 @@ import { DashboardHeader } from "@/components/DashboardHeader";
 import { LeadCard } from "@/components/LeadCard";
 import { Card } from "@/components/ui/Card";
 import { inputBase } from "@/components/ui/Field";
+import { NumberFilter, SelectFilter, TextFilter } from "@/components/FilterFields";
 import { buttonClasses } from "@/components/ui/Button";
 import { OPERATION_TYPE_LABELS, PROPERTY_TYPE_LABELS } from "@/lib/enums";
 import type { OperationType, PropertyType } from "@/generated/prisma/enums";
@@ -113,49 +114,5 @@ export default async function AgentLeadsPage({
         )}
       </main>
     </>
-  );
-}
-
-function SelectFilter({
-  name,
-  label,
-  options,
-  value,
-}: {
-  name: string;
-  label: string;
-  options: Record<string, string>;
-  value?: string;
-}) {
-  return (
-    <label className="text-sm">
-      <span className="mb-1.5 block font-medium">{label}</span>
-      <select name={name} defaultValue={value ?? ""} className={inputBase}>
-        <option value="">Todos</option>
-        {Object.entries(options).map(([v, l]) => (
-          <option key={v} value={v}>
-            {l}
-          </option>
-        ))}
-      </select>
-    </label>
-  );
-}
-
-function TextFilter({ name, label, value }: { name: string; label: string; value?: string }) {
-  return (
-    <label className="text-sm">
-      <span className="mb-1.5 block font-medium">{label}</span>
-      <input name={name} defaultValue={value ?? ""} className={inputBase} />
-    </label>
-  );
-}
-
-function NumberFilter({ name, label, value }: { name: string; label: string; value?: string }) {
-  return (
-    <label className="text-sm">
-      <span className="mb-1.5 block font-medium">{label}</span>
-      <input name={name} type="number" defaultValue={value ?? ""} className={`${inputBase} w-28`} />
-    </label>
   );
 }

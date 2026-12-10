@@ -14,6 +14,7 @@ import { Badge } from "@/components/ui/Badge";
 import { formatDateTime, formatUSD } from "@/lib/format";
 import {
   CONTACT_METHOD_LABELS,
+  CONTACT_PREFERENCE_LABELS,
   CONTACT_REVEAL_DIRECTION_LABELS,
   CONTACT_REVEAL_PATH_LABELS,
   LEAD_PURCHASE_STATUS_LABELS,
@@ -145,6 +146,8 @@ export default async function AdminRefundCasePage({
             </p>
           )}
         </Card>
+
+        <BuyerDetails buyer={lead.buyer} />
 
         <CaseTimeline timeline={data.timeline} />
 
@@ -350,5 +353,52 @@ export default async function AdminRefundCasePage({
         </Card>
       </main>
     </>
+  );
+}
+
+type CaseBuyer = Awaited<ReturnType<typeof getRefundCaseForAdmin>>["lead"]["buyer"];
+
+function DetailRow({ label, value }: { label: string; value: string }) {
+  return (
+    <div>
+      <dt className="text-xs text-muted-2">{label}</dt>
+      <dd className="mt-0.5 break-words text-sm text-foreground">{value}</dd>
+    </div>
+  );
+}
+
+// Quién es el comprador y cuánto historial tiene: su cuenta, lo que escribió al
+// publicar esta solicitud (puede diferir de la cuenta) y sus cifras en la plataforma.
+function BuyerDetails({ buyer }: { buyer: CaseBuyer }) {
+  const c = buyer.requestContact;
+  const h = buyer.history;
+  return (
+    <Card className="mt-6 p-5">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <h2 className="font-semibold">Datos del comprador</h2>
+        {!buyer.active && <Badge tone="warning">Cuenta desactivada</Badge>}
+      </div>
+      <dl className="mt-3 grid gap-x-6 gap-y-3 sm:grid-cols-2">
+        <DetailRow label="Nombre completo (cuenta)" value={buyer.name} />
+        <DetailRow label="Correo de la cuenta" value={buyer.email} />
+        <DetailRow label="Teléfono de la cuenta" value={buyer.phone ?? "No registrado"} />
+        <DetailRow label="Usuario desde" value={formatDateTime(buyer.createdAt)} />
+      </dl>
+      <h3 className="mt-5 text-sm font-semibold">Lo que escribió en esta solicitud</h3>
+      <dl className="mt-2 grid gap-x-6 gap-y-3 sm:grid-cols-2">
+        <DetailRow label="Nombre" value={c.name} />
+        <DetailRow label="Teléfono" value={c.phone} />
+        <DetailRow label="Correo" value={c.email ?? "No indicado"} />
+        <DetailRow label="Prefiere que lo contacten por" value={CONTACT_PREFERENCE_LABELS[c.preference]} />
+        <DetailRow label="Solicitud publicada" value={formatDateTime(c.publishedAt)} />
+      </dl>
+      <h3 className="mt-5 text-sm font-semibold">Historial en la plataforma</h3>
+      <dl className="mt-2 grid gap-x-6 gap-y-3 sm:grid-cols-4">
+        <DetailRow label="Solicitudes publicadas" value={String(h.requests)} />
+        <DetailRow label="Leads comprados por agentes" value={String(h.leadsSold)} />
+        <DetailRow label="Devoluciones pedidas" value={String(h.refunds)} />
+        <DetailRow label="Devoluciones aprobadas" value={String(h.refundsApproved)} />
+      </dl>
+    </Card>
   );
 }

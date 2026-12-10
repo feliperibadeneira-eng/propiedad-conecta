@@ -197,6 +197,20 @@ test("el administrador ve el caso completo: reclamo, partes, conversación, esta
   assert.equal(data.lead.buyer.id, c.buyerUser.id);
   assert.equal(data.lead.request.ciudad, "Quito");
 
+  // Datos del comprador para el administrador: cuenta, lo escrito en la solicitud e historial.
+  const buyer = data.lead.buyer;
+  assert.equal(buyer.email, c.buyerUser.email);
+  assert.equal(buyer.phone, "0990000000");
+  assert.equal(buyer.active, true);
+  assert.equal(buyer.createdAt.getTime(), c.buyerUser.createdAt.getTime());
+  assert.equal(buyer.requestContact.name, c.buyerUser.name);
+  assert.equal(buyer.requestContact.phone, "0991111111");
+  assert.equal(buyer.requestContact.email, null);
+  assert.equal(buyer.requestContact.preference, "WHATSAPP");
+  assert.equal(buyer.requestContact.publishedAt.getTime(), c.request.createdAt.getTime());
+  assert.deepEqual(buyer.history, { requests: 1, leadsSold: 1, refunds: 1, refundsApproved: 0 });
+  assert.equal("passwordHash" in buyer, false, "nunca viaja la contraseña");
+
   assert.equal(data.hasConversation, true);
   assert.deepEqual(
     data.messages.map((m) => [m.sender.role, m.body]),

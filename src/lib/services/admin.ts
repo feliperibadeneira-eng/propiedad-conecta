@@ -3,6 +3,7 @@ import { logAudit } from "@/lib/services/audit";
 import { isDemoEmail } from "@/lib/demoMode";
 import { ADMIN_EVIDENCE_SELECT } from "@/lib/services/evidence";
 import { OCCUPYING_STATUSES } from "@/lib/services/constants";
+import type { AdminRequestFilters } from "@/lib/adminRequestFilters";
 import type { RequestStatus, UserRole, OperationType } from "@/generated/prisma/enums";
 
 export async function listUsers(role?: "BUYER" | "AGENT" | "ADMIN") {
@@ -62,23 +63,30 @@ export async function setUserActive(
   });
 }
 
-export async function listAllRequests(filters: {
-  status?: RequestStatus;
-  search?: string;
-}) {
+export async function listAllRequests(filters: AdminRequestFilters) {
+  const text = (contains: string) => ({ contains, mode: "insensitive" as const });
+  const { search } = filters;
   const requests = await prisma.propertyRequest.findMany({
     where: {
       status: filters.status,
-      OR: filters.search
+      operationType: filters.operationType,
+      propertyType: filters.propertyType,
+      ciudad: filters.ciudad ? text(filters.ciudad) : undefined,
+      sector: filters.sector ? text(filters.sector) : undefined,
+      bedrooms: filters.bedrooms != null ? { gte: filters.bedrooms } : undefined,
+      OR: search
         ? [
-            { ciudad: { contains: filters.search, mode: "insensitive" } },
-            { sector: { contains: filters.search, mode: "insensitive" } },
-            { contactName: { contains: filters.search, mode: "insensitive" } },
+            { ciudad: text(search) },
+            { sector: text(search) },
+            { contactName: text(search) },
+            { contactEmail: text(search) },
+            { contactPhone: text(search) },
+            { buyer: { user: { OR: [{ name: text(search) }, { email: text(search) }] } } },
           ]
         : undefined,
     },
     include: { purchases: true, buyer: { include: { user: true } } },
-    orderBy: { createdAt: "desc" },
+    orderBy: { createdAt: filters.sort === "antiguas" ? "asc" : "desc" },
   });
   return requests.map((r) => ({
     ...r,
