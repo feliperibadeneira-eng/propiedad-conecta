@@ -4,17 +4,19 @@ import { useState } from "react";
 import { ChevronDown, ImageOff, MessageCircle } from "lucide-react";
 import { markOutcomeAction } from "./actions";
 import { ConversationPanel } from "./ConversationPanel";
+import { SharedPropertyViewer } from "./SharedPropertyViewer";
 import { Card } from "@/components/ui/Card";
 import { Badge } from "@/components/ui/Badge";
 import { buttonClasses } from "@/components/ui/Button";
 import { inputBase } from "@/components/ui/Field";
 import { formatUSD, formatRelativeTime } from "@/lib/format";
 import { propertyPhotoUrl } from "@/lib/propertyPhotos";
+import type { BuyerSharedProperty } from "@/lib/services/buyerSharedProperties";
 import { PROPERTY_STATUS_LABELS, LEAD_PURCHASE_STATUS_LABELS, BUYER_OUTCOME_OPTIONS } from "@/lib/enums";
 import { buildWhatsAppLink } from "@/lib/whatsapp";
 import { BRAND_NAME } from "@/lib/brand";
 import { MODIFIABLE_BY_LEGACY_ACTIONS } from "@/lib/services/constants";
-import type { LeadPurchaseStatus, PropertyStatus } from "@/generated/prisma/enums";
+import type { LeadPurchaseStatus } from "@/generated/prisma/enums";
 import type { listConversationMessagesAction } from "./actions";
 
 type MessagesPage = Awaited<ReturnType<typeof listConversationMessagesAction>>;
@@ -32,19 +34,9 @@ export type AgentConnectionViewModel = {
   unreadCount: number;
   lastActivityAt: Date;
   initialMessages: ConversationMessage[] | null;
-  propertyShares: {
-    id: string;
-    property: {
-      id: string;
-      title: string;
-      price: string;
-      status: PropertyStatus;
-      provincia: string;
-      ciudad: string;
-      sector: string | null;
-      imageId: string | null;
-    } | null;
-  }[];
+  // Ya resuelto en el servidor: la propiedad de hoy o, con una devolución
+  // solicitada, la versión compartida (ver buyerSharedProperties.ts).
+  propertyShares: BuyerSharedProperty[];
 };
 
 // Fase de rediseño "Mis solicitudes" — antes, cada agente conectado era una
@@ -136,47 +128,43 @@ export function AgentConnectionsList({
                     <p className="text-sm font-medium">Propiedades que te compartió</p>
                     <div className="mt-2 grid gap-3 sm:grid-cols-2">
                       {c.propertyShares.map((share) => (
-                        <div key={share.id} className="flex gap-3 border border-border p-3">
-                          <div className="flex h-16 w-16 shrink-0 items-center justify-center overflow-hidden bg-surface-hover">
-                            {share.property?.imageId ? (
-                              // eslint-disable-next-line @next/next/no-img-element
-                              <img
-                                src={propertyPhotoUrl(share.property.imageId)}
-                                alt=""
-                                className="h-full w-full object-cover"
-                              />
-                            ) : (
-                              <ImageOff className="text-muted-2" size={18} />
-                            )}
-                          </div>
-                          <div className="min-w-0">
-                            {share.property ? (
-                              <>
-                                <div className="flex items-center gap-2">
-                                  <p className="truncate text-sm font-medium">
-                                    {share.property.title}
-                                  </p>
+                        <div key={share.shareId} className="border border-border">
+                          {share.property ? (
+                            <SharedPropertyViewer
+                              share={share}
+                              className="flex w-full gap-3 p-3 text-left hover:bg-surface-hover"
+                            >
+                              <span className="flex h-16 w-16 shrink-0 items-center justify-center overflow-hidden bg-surface-hover">
+                                {share.property.photoIds[0] ? (
+                                  // eslint-disable-next-line @next/next/no-img-element
+                                  <img
+                                    src={propertyPhotoUrl(share.property.photoIds[0])}
+                                    alt=""
+                                    className="h-full w-full object-cover"
+                                  />
+                                ) : (
+                                  <ImageOff className="text-muted-2" size={18} />
+                                )}
+                              </span>
+                              <span className="block min-w-0">
+                                <span className="flex items-center gap-2">
+                                  <span className="truncate text-sm font-medium">{share.property.title}</span>
                                   {share.property.status !== "DISPONIBLE" && (
-                                    <Badge tone="neutral">
-                                      {PROPERTY_STATUS_LABELS[share.property.status]}
-                                    </Badge>
+                                    <Badge tone="neutral">{PROPERTY_STATUS_LABELS[share.property.status]}</Badge>
                                   )}
-                                </div>
-                                <p className="text-xs text-muted">
-                                  {formatUSD(share.property.price)}
-                                </p>
-                                <p className="truncate text-xs text-muted-2">
+                                </span>
+                                <span className="block text-xs text-muted">{formatUSD(share.property.price)}</span>
+                                <span className="block truncate text-xs text-muted-2">
                                   {[share.property.provincia, share.property.ciudad, share.property.sector]
                                     .filter(Boolean)
                                     .join(" · ")}
-                                </p>
-                              </>
-                            ) : (
-                              <p className="text-sm text-muted-2">
-                                Esta propiedad ya no está disponible.
-                              </p>
-                            )}
-                          </div>
+                                </span>
+                                <span className="mt-0.5 block text-xs font-medium text-accent">Ver propiedad</span>
+                              </span>
+                            </SharedPropertyViewer>
+                          ) : (
+                            <p className="p-3 text-sm text-muted-2">Esta propiedad ya no está disponible.</p>
+                          )}
                         </div>
                       ))}
                     </div>
@@ -187,6 +175,7 @@ export function AgentConnectionsList({
                   leadPurchaseId={c.id}
                   currentUserId={currentUserId}
                   initialMessages={c.initialMessages}
+                  sharedProperties={c.propertyShares}
                 />
 
                 {/* markBuyerOutcome ya no acepta REFUND_REQUESTED (mientras hay

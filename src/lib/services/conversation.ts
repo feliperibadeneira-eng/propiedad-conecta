@@ -1,5 +1,6 @@
 import { prisma } from "@/lib/db";
 import { shareProperty } from "@/lib/services/propertyShares";
+import { sharedTitlesForBuyerChat } from "@/lib/services/buyerSharedProperties";
 import { buildPropertySnapshot, PROPERTY_SNAPSHOT_SELECT, snapshotForStorage } from "@/lib/propertySnapshot";
 import {
   sendTextMessageSchema,
@@ -167,13 +168,34 @@ export async function listMessagesForAgent(
   return listMessagesPage(conversation.id, options);
 }
 
+// Lo que el comprador lee en el chat de una propiedad compartida es el título de
+// la versión compartida cuando el lead ya tiene una devolución solicitada: el
+// agente no puede cambiarlo después. Sin devolución, el título actual.
+async function withBuyerChatTitles<
+  M extends { propertyShareId: string | null; propertyShare: { property: { title: string } | null } | null },
+>(leadPurchaseId: string, messages: M[]): Promise<M[]> {
+  const shareIds = [
+    ...new Set(
+      messages.filter((m) => m.propertyShare?.property && m.propertyShareId).map((m) => m.propertyShareId as string),
+    ),
+  ];
+  const titles = await sharedTitlesForBuyerChat(leadPurchaseId, shareIds);
+  if (!titles) return messages;
+  return messages.map((m) => {
+    const frozen = m.propertyShareId ? titles.get(m.propertyShareId) : undefined;
+    if (frozen === undefined || !m.propertyShare?.property) return m;
+    return { ...m, propertyShare: { ...m.propertyShare, property: { ...m.propertyShare.property, title: frozen } } };
+  });
+}
+
 export async function listMessagesForBuyer(
   buyerProfileId: string,
   leadPurchaseId: string,
   options: { cursor?: MessageCursor; limit?: number } = {},
 ) {
   const conversation = await getConversationForBuyer(buyerProfileId, leadPurchaseId);
-  return listMessagesPage(conversation.id, options);
+  const page = await listMessagesPage(conversation.id, options);
+  return { ...page, messages: await withBuyerChatTitles(conversation.leadPurchaseId, page.messages) };
 }
 
 // ---------- Tiempo real: Fase 1 (polling) ----------
@@ -248,7 +270,7 @@ export async function pollMessagesForBuyer(
     listMessagesAfter(conversation.id, after),
     markConversationRead(conversation.id, buyerUserId),
   ]);
-  return { messages, markedReadCount };
+  return { messages: await withBuyerChatTitles(conversation.leadPurchaseId, messages), markedReadCount };
 }
 
 // ---------- Contadores de no leídos ----------

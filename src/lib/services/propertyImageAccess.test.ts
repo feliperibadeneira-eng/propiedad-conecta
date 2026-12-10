@@ -10,7 +10,8 @@ import { prisma } from "../db";
 import { hashPassword } from "../password";
 import { purchaseWithCredits, requestRefund } from "./purchase";
 import { createProperty } from "./properties";
-import { shareProperty } from "./propertyShares";
+import { sendPropertyShareMessage } from "./conversation";
+import { Prisma } from "@/generated/prisma/client";
 import { addPropertyImages, retirePropertyImage } from "./propertyImages";
 import { getPropertyImageForViewer, type PhotoViewer } from "./propertyImageAccess";
 
@@ -35,7 +36,7 @@ async function makeUser(role: "BUYER" | "AGENT" | "ADMIN") {
 async function makeAgent() {
   const user = await makeUser("AGENT");
   const profile = await prisma.agentProfile.create({ data: { userId: user.id, creditsBalance: 50 } });
-  const viewer: PhotoViewer = { id: user.id, role: "AGENT", agentProfileId: profile.id };
+  const viewer: PhotoViewer = { id: user.id, role: "AGENT", agentProfileId: profile.id, buyerProfileId: null };
   return { user, profile, viewer };
 }
 
@@ -80,9 +81,14 @@ async function makeSharedProperty() {
     { data: new Uint8Array([1, 1, 1]), mimeType: "image/png" },
     { data: new Uint8Array([2, 2, 2]), mimeType: "image/png" },
   ]);
-  await shareProperty(agent.profile.id, purchase.id, property.id);
-  const buyer: PhotoViewer = { id: buyerUser.id, role: "BUYER", agentProfileId: null };
-  return { agent, buyerUser, buyer, purchase, property, first, second };
+  await sendPropertyShareMessage({
+    agentUserId: agent.user.id,
+    agentProfileId: agent.profile.id,
+    leadPurchaseId: purchase.id,
+    propertyId: property.id,
+  });
+  const buyer: PhotoViewer = { id: buyerUser.id, role: "BUYER", agentProfileId: null, buyerProfileId: buyerProfile.id };
+  return { agent, buyerUser, buyerProfile, buyer, purchase, property, first, second };
 }
 
 async function askForRefund(s: Awaited<ReturnType<typeof makeSharedProperty>>) {
@@ -129,8 +135,74 @@ test("otro agente no ve las fotos de una propiedad ajena", async () => {
   assert.equal(await status(other.viewer, s.first.id), 403);
 });
 
-test("el comprador todavía no puede ver las fotos (el acceso llega con el visor)", async () => {
+test("el comprador ve las fotos de lo que le compartieron, con los bytes originales", async () => {
   const s = await makeSharedProperty();
+  const r = await getPropertyImageForViewer(s.buyer, s.first.id);
+  assert.equal(r.ok, true);
+  if (r.ok) assert.deepEqual([...r.data], [1, 1, 1]);
+  assert.equal(await status(s.buyer, s.second.id), 200);
+});
+
+test("el comprador no ve fotos de propiedades que no le compartieron, ni otro comprador las de este", async () => {
+  const s = await makeSharedProperty();
+  const notShared = await createProperty(s.agent.profile.id, {
+    operationType: "COMPRAR",
+    propertyType: "CASA",
+    title: "Otra propiedad del mismo agente",
+    price: 90000,
+    provincia: "Pichincha",
+    ciudad: "Quito",
+    squareMeters: 70,
+  });
+  const [photo] = await addPropertyImages(s.agent.profile.id, notShared.id, [
+    { data: new Uint8Array([5, 5, 5]), mimeType: "image/png" },
+  ]);
+  assert.equal(await status(s.buyer, photo.id), 403);
+
+  const otherUser = await makeUser("BUYER");
+  const otherProfile = await prisma.buyerProfile.create({ data: { userId: otherUser.id, contactConsent: true } });
+  const other: PhotoViewer = { id: otherUser.id, role: "BUYER", agentProfileId: null, buyerProfileId: otherProfile.id };
+  assert.equal(await status(other, s.first.id), 403);
+});
+
+test("sin devolución, el comprador ve lo de hoy: lo que el agente retiró deja de verse y lo nuevo se ve", async () => {
+  const s = await makeSharedProperty();
+  await retirePropertyImage(s.agent.profile.id, s.property.id, s.second.id);
+  const [added] = await addPropertyImages(s.agent.profile.id, s.property.id, [
+    { data: new Uint8Array([7, 7, 7]), mimeType: "image/png" },
+  ]);
+  assert.equal(await status(s.buyer, s.second.id), 403, "la retirada ya no se muestra");
+  assert.equal(await status(s.buyer, added.id), 200, "la nueva sí, mientras no haya devolución");
+});
+
+test("con una devolución solicitada, el comprador ve solo las fotos de la versión compartida", async () => {
+  const s = await makeSharedProperty();
+  // Antes de pedir la devolución el agente retira una foto; después sube otra.
+  await retirePropertyImage(s.agent.profile.id, s.property.id, s.second.id);
+  await askForRefund(s);
+  const [added] = await addPropertyImages(s.agent.profile.id, s.property.id, [
+    { data: new Uint8Array([8, 8, 8]), mimeType: "image/png" },
+  ]);
+
+  assert.equal(await status(s.buyer, s.first.id), 200, "una de las compartidas");
+  assert.equal(await status(s.buyer, s.second.id), 200, "la retirada también estaba en lo compartido");
+  assert.equal(await status(s.buyer, added.id), 403, "lo subido después de la solicitud no se puede ver");
+});
+
+test("con devolución y un envío sin copia de fotos, el comprador no ve ninguna", async () => {
+  const s = await makeSharedProperty();
+  await prisma.conversationMessage.updateMany({
+    where: { propertyShare: { leadPurchaseId: s.purchase.id } },
+    data: { propertySnapshot: Prisma.DbNull },
+  });
+  await askForRefund(s);
+  assert.equal(await status(s.buyer, s.first.id), 403);
+});
+
+test("cuando el lead deja de estar activo, el comprador deja de ver las fotos", async () => {
+  const s = await makeSharedProperty();
+  assert.equal(await status(s.buyer, s.first.id), 200);
+  await prisma.leadPurchase.update({ where: { id: s.purchase.id }, data: { status: "RELEASED" } });
   assert.equal(await status(s.buyer, s.first.id), 403);
 });
 
@@ -142,14 +214,14 @@ test("una foto que no existe da 404", async () => {
 test("el administrador no ve fotos de propiedades que no están en un caso de devolución", async () => {
   const s = await makeSharedProperty(); // compartida, pero sin devolución
   const admin = await makeUser("ADMIN");
-  const viewer: PhotoViewer = { id: admin.id, role: "ADMIN", agentProfileId: null };
+  const viewer: PhotoViewer = { id: admin.id, role: "ADMIN", agentProfileId: null, buyerProfileId: null };
   assert.equal(await status(viewer, s.first.id), 403);
 });
 
 test("con una devolución solicitada, el administrador ve las fotos, también las que el agente retiró", async () => {
   const s = await makeSharedProperty();
   const admin = await makeUser("ADMIN");
-  const viewer: PhotoViewer = { id: admin.id, role: "ADMIN", agentProfileId: null };
+  const viewer: PhotoViewer = { id: admin.id, role: "ADMIN", agentProfileId: null, buyerProfileId: null };
   await retirePropertyImage(s.agent.profile.id, s.property.id, s.second.id);
   await askForRefund(s);
 
@@ -163,7 +235,7 @@ test("con una devolución solicitada, el administrador ve las fotos, también la
 test("la devolución de un lead no abre las fotos de otras propiedades del agente", async () => {
   const s = await makeSharedProperty();
   const admin = await makeUser("ADMIN");
-  const viewer: PhotoViewer = { id: admin.id, role: "ADMIN", agentProfileId: null };
+  const viewer: PhotoViewer = { id: admin.id, role: "ADMIN", agentProfileId: null, buyerProfileId: null };
   const notShared = await createProperty(s.agent.profile.id, {
     operationType: "COMPRAR",
     propertyType: "CASA",
