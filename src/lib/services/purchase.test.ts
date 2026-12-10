@@ -1930,3 +1930,187 @@ test("requestRefund: un agente no puede pedir devolución de un lead que no le p
     PurchaseError,
   );
 });
+
+// ---------- Contacto externo: el comprador pide, el agente decide ----------
+
+async function pedirContacto(buyerReq: Awaited<ReturnType<typeof setupPurchasedLead>>["buyerReq"], leadPurchaseId: string) {
+  return requestContactRelease({
+    buyerProfileId: buyerReq.buyerProfile.id,
+    buyerUserId: buyerReq.user.id,
+    leadPurchaseId,
+    noticeVersion: NOTICE_V1,
+  });
+}
+
+test("contacto externo: tras un rechazo el comprador espera 24 h antes de volver a pedir", async () => {
+  const { agent, buyerReq, purchase } = await setupPurchasedLead();
+  const first = await pedirContacto(buyerReq, purchase.id);
+  await rejectContactReleaseRequest({
+    agentProfileId: agent.profile.id,
+    agentUserId: agent.user.id,
+    contactReleaseRequestId: first.id,
+  });
+
+  // Recién rechazada: no puede volver a pedir.
+  await assert.rejects(pedirContacto(buyerReq, purchase.id), /24 horas/);
+
+  // Pasadas 25 horas desde el rechazo, sí.
+  await prisma.contactReleaseRequest.update({
+    where: { id: first.id },
+    data: { decidedAt: new Date(Date.now() - 25 * 60 * 60 * 1000) },
+  });
+  const second = await pedirContacto(buyerReq, purchase.id);
+  assert.equal(second.status, "PENDING");
+});
+
+test("contacto externo: cancelar no activa la espera de 24 h", async () => {
+  const { buyerReq, purchase } = await setupPurchasedLead();
+  const first = await pedirContacto(buyerReq, purchase.id);
+  await cancelContactReleaseRequest({
+    buyerProfileId: buyerReq.buyerProfile.id,
+    buyerUserId: buyerReq.user.id,
+    contactReleaseRequestId: first.id,
+  });
+  const second = await pedirContacto(buyerReq, purchase.id);
+  assert.equal(second.status, "PENDING");
+});
+
+test("contacto externo: no se puede pedir si el lead ya no está activo", async () => {
+  for (const status of ["REFUNDED", "RELEASED", "REFUND_REQUESTED"] as const) {
+    const { buyerReq, purchase } = await setupPurchasedLead();
+    await prisma.leadPurchase.update({ where: { id: purchase.id }, data: { status } });
+    await assert.rejects(pedirContacto(buyerReq, purchase.id), PurchaseError, status);
+    const count = await prisma.contactReleaseRequest.count({ where: { leadPurchaseId: purchase.id } });
+    assert.equal(count, 0, `no debe quedar solicitud en ${status}`);
+  }
+});
+
+test("contacto externo: no se vuelve a pedir si el agente ya compartió su contacto", async () => {
+  const { agent, buyerReq, purchase } = await setupPurchasedLead();
+  const request = await pedirContacto(buyerReq, purchase.id);
+  await approveContactReleaseRequest({
+    agentProfileId: agent.profile.id,
+    agentUserId: agent.user.id,
+    contactReleaseRequestId: request.id,
+    methods: ["WHATSAPP"],
+    approvalNoticeVersion: NOTICE_V1,
+  });
+  await assert.rejects(pedirContacto(buyerReq, purchase.id), /ya compartió/);
+});
+
+test("contacto externo: el agente no puede aprobar en un lead ya devuelto ni liberado", async () => {
+  for (const status of ["REFUNDED", "RELEASED"] as const) {
+    const { agent, buyerReq, purchase } = await setupPurchasedLead();
+    const request = await pedirContacto(buyerReq, purchase.id);
+    await prisma.leadPurchase.update({ where: { id: purchase.id }, data: { status } });
+    await assert.rejects(
+      approveContactReleaseRequest({
+        agentProfileId: agent.profile.id,
+        agentUserId: agent.user.id,
+        contactReleaseRequestId: request.id,
+        methods: ["PHONE"],
+        approvalNoticeVersion: NOTICE_V1,
+      }),
+      PurchaseError,
+      status,
+    );
+    assert.deepEqual(await getRevealedContactMethods(purchase.id, "AGENT_TO_BUYER"), []);
+    assert.deepEqual(await getRevealedContactMethods(purchase.id, "BUYER_TO_AGENT"), []);
+  }
+});
+
+test("contacto externo: el aviso al agente lleva el nombre protegido, no el apellido", async () => {
+  const { agent, buyerReq, purchase } = await setupPurchasedLead();
+  await prisma.user.update({
+    where: { id: buyerReq.user.id },
+    data: { name: "Luis Morales", firstNames: "Luis", lastNames: "Morales" },
+  });
+  await prisma.propertyRequest.update({ where: { id: buyerReq.request.id }, data: { contactName: "Luis Morales" } });
+  await pedirContacto(buyerReq, purchase.id);
+
+  const notice = await prisma.notification.findFirstOrThrow({
+    where: { userId: agent.user.id, type: "contact_release_requested" },
+  });
+  assert.match(notice.message, /^Luis M\.\.\. quiere hablar contigo/);
+  assert.doesNotMatch(notice.message, /Morales/);
+});
+
+test("contacto externo: pedir, aprobar y rechazar dejan registro y avisos guardados", async () => {
+  const { agent, buyerReq, purchase } = await setupPurchasedLead();
+  const request = await pedirContacto(buyerReq, purchase.id);
+
+  const toAgent = await prisma.notification.findMany({
+    where: { userId: agent.user.id, type: "contact_release_requested" },
+  });
+  assert.equal(toAgent.length, 1, "el agente recibe el aviso de la solicitud");
+
+  await rejectContactReleaseRequest({
+    agentProfileId: agent.profile.id,
+    agentUserId: agent.user.id,
+    contactReleaseRequestId: request.id,
+  });
+  const toBuyer = await prisma.notification.findMany({
+    where: { userId: buyerReq.user.id, type: "contact_release_rejected" },
+  });
+  assert.equal(toBuyer.length, 1, "el comprador recibe el aviso del rechazo");
+
+  const audit = await prisma.auditLog.findMany({
+    where: { entityId: request.id, entityType: "ContactReleaseRequest" },
+    select: { action: true },
+  });
+  assert.deepEqual(
+    new Set(audit.map((a) => a.action)),
+    new Set(["CONTACT_RELEASE_REQUESTED", "CONTACT_RELEASE_REJECTED"]),
+  );
+});
+
+test("contacto externo: aprobar comparte solo lo elegido, avisa al comprador y bloquea la devolución ordinaria", async () => {
+  const { agent, buyerReq, purchase } = await setupPurchasedLead();
+  const request = await pedirContacto(buyerReq, purchase.id);
+  await approveContactReleaseRequest({
+    agentProfileId: agent.profile.id,
+    agentUserId: agent.user.id,
+    contactReleaseRequestId: request.id,
+    methods: ["WHATSAPP"],
+    approvalNoticeVersion: NOTICE_V1,
+  });
+  assert.deepEqual(await getRevealedContactMethods(purchase.id, "AGENT_TO_BUYER"), ["WHATSAPP"]);
+  const toBuyer = await prisma.notification.count({
+    where: { userId: buyerReq.user.id, type: "contact_release_approved" },
+  });
+  assert.equal(toBuyer, 1);
+  const lp = await prisma.leadPurchase.findUniqueOrThrow({ where: { id: purchase.id } });
+  assert.ok(lp.externalContactRevealedAt, "compartir contacto bloquea la devolución ordinaria");
+});
+
+test("contacto externo: los mensajes de error que ve el agente usan «tú», no voseo", async () => {
+  const { agent, purchase } = await setupPurchasedLead();
+  const noPhone = await makeAgent(10); // sin WhatsApp registrado
+  const buyerReq2 = await makeBuyerRequest("COMPRAR");
+  createdRequestIds.push(buyerReq2.request.id);
+  const purchase2 = await purchaseWithCredits({
+    agentUserId: noPhone.user.id,
+    agentProfileId: noPhone.profile.id,
+    requestId: buyerReq2.request.id,
+  });
+  const messages: string[] = [];
+  const own = (a: typeof agent, leadPurchaseId: string, methods: ("PHONE" | "WHATSAPP")[]) => () =>
+    revealOwnContact({
+      agentProfileId: a.profile.id,
+      agentUserId: a.user.id,
+      leadPurchaseId,
+      methods,
+      noticeVersion: NOTICE_V1,
+    });
+  for (const attempt of [own(agent, purchase.id, []), own(noPhone, purchase2.id, ["WHATSAPP"])]) {
+    try {
+      await attempt();
+    } catch (e) {
+      messages.push((e as Error).message);
+    }
+  }
+  assert.equal(messages.length, 2);
+  for (const message of messages) {
+    assert.doesNotMatch(message, /Elegí|tenés|Seleccioná|podés/i, message);
+  }
+});

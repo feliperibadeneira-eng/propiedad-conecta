@@ -537,6 +537,29 @@ rol `ADMIN`: eso no demuestra que puedas entrar con ella.
   - [ ] Al terminar de cargar, la página real reemplaza los bloques grises sin
         que nada salte de lugar.
 
+- [ ] Contacto externo por solicitud (no lleva migración). El comprador ya NO ve el
+      teléfono, el WhatsApp ni el correo del agente al desbloquear el lead: debe pedirlo
+      y el agente aprobarlo. Aplica a todas las compras, sin fecha de corte. Probar con un
+      comprador y un agente de prueba (no con cuentas reales):
+  - [ ] Comprador: en «Agentes conectados» ya no hay botones de WhatsApp, Llamar ni Email;
+        aparece «Solicitar contacto externo». Al pulsarlo se lee el aviso y se envía; queda
+        «Solicitud enviada» con la opción de cancelarla.
+  - [ ] Agente: en «Mis leads» aparece arriba «Tienes 1 solicitud de contacto externo
+        pendiente» y, dentro de la tarjeta del lead (y en la ficha), el bloque con
+        «Aprobar…» y «Rechazar». El aviso de aprobar dice que ya no podrá pedir la
+        devolución por «no respondió» ni por «mala calidad», solo por «Error de la
+        plataforma».
+  - [ ] Agente aprueba marcando solo uno o dos medios: el comprador ve únicamente esos, y
+        el agente ve el teléfono del comprador. Quedan registradas la solicitud y la
+        aprobación.
+  - [ ] Agente rechaza: el comprador ve «prefirió seguir por el chat» con la fecha desde la
+        que podrá volver a pedirlo (24 horas después); pasado ese plazo puede pedirlo otra vez.
+  - [ ] Un lead devuelto o liberado ya no permite pedir el contacto externo.
+  - [ ] En la ventana de aprobar, un medio que el agente no tiene registrado aparece
+        desmarcado y sin poder elegirse (el WhatsApp se agrega en «Mi perfil»).
+  - [ ] Los avisos de la solicitud se guardan, pero hoy ninguna pantalla los muestra (no hay
+        campanita): el agente se entera por «Mis leads». Queda para cuando haya correo.
+
 - [ ] Nombre(s) y apellido(s) por separado, y el agente ve «Luis M...» hasta tener
       el contacto del comprador (lleva una migración: las columnas `firstNames` y
       `lastNames` de `User`, vacías y sin tocar ningún dato; hace falta
