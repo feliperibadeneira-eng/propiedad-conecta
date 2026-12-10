@@ -25,7 +25,7 @@ const checkboxFeatures: { key: FieldKey; label: string }[] = [
   { key: "hasSecurity", label: "Seguridad" },
 ];
 
-export function RequestForm() {
+export function RequestForm({ buyerName }: { buyerName: string }) {
   const [state, formAction, pending] = useActionState(
     createRequestAction,
     initialState,
@@ -235,9 +235,16 @@ export function RequestForm() {
       <Card className="space-y-5 p-6">
         <h2 className="font-semibold">Tus datos de contacto</h2>
         <div className="grid gap-4 sm:grid-cols-2">
-          <Field label="Nombre" error={err.contactName}>
-            <input name="contactName" className={inputBase} required />
-          </Field>
+          <div className="sm:col-span-2">
+            <p className="text-sm font-medium">Nombre</p>
+            <p className="mt-1 rounded-control border border-border bg-surface-hover px-3 py-2 text-sm">
+              {buyerName}
+            </p>
+            <p className="mt-1 text-xs text-muted-2">
+              Es el nombre de tu cuenta. Los agentes solo verán tu nombre y la inicial de tu apellido
+              hasta que compartas tu contacto.
+            </p>
+          </div>
           <Field label="Teléfono / WhatsApp" error={err.contactPhone}>
             <input name="contactPhone" className={inputBase} placeholder="0991234567" required />
           </Field>

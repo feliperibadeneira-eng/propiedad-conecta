@@ -2019,6 +2019,22 @@ test("contacto externo: el agente no puede aprobar en un lead ya devuelto ni lib
   }
 });
 
+test("contacto externo: el aviso al agente lleva el nombre protegido, no el apellido", async () => {
+  const { agent, buyerReq, purchase } = await setupPurchasedLead();
+  await prisma.user.update({
+    where: { id: buyerReq.user.id },
+    data: { name: "Luis Morales", firstNames: "Luis", lastNames: "Morales" },
+  });
+  await prisma.propertyRequest.update({ where: { id: buyerReq.request.id }, data: { contactName: "Luis Morales" } });
+  await pedirContacto(buyerReq, purchase.id);
+
+  const notice = await prisma.notification.findFirstOrThrow({
+    where: { userId: agent.user.id, type: "contact_release_requested" },
+  });
+  assert.match(notice.message, /^Luis M\.\.\. quiere hablar contigo/);
+  assert.doesNotMatch(notice.message, /Morales/);
+});
+
 test("contacto externo: pedir, aprobar y rechazar dejan registro y avisos guardados", async () => {
   const { agent, buyerReq, purchase } = await setupPurchasedLead();
   const request = await pedirContacto(buyerReq, purchase.id);

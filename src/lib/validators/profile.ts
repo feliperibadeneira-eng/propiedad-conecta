@@ -1,7 +1,9 @@
 import { z } from "zod";
+import { firstNamesSchema, lastNamesSchema } from "./personName";
 
 export const agentProfileSchema = z.object({
-  name: z.string().min(2).max(120),
+  firstNames: firstNamesSchema,
+  lastNames: lastNamesSchema,
   phone: z.string().min(7).max(20),
   whatsapp: z.string().max(20).optional().or(z.literal("")),
   company: z.string().max(120).optional().or(z.literal("")),

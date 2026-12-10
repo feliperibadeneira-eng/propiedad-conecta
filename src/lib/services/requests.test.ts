@@ -39,7 +39,6 @@ function baseInput(operationType: "COMPRAR" | "ALQUILAR"): CreateRequestInput {
     ciudad: "Quito",
     priceMin: 100000,
     priceMax: 150000,
-    contactName: "Comprador de prueba",
     contactPhone: "0991111111",
     contactPreference: "WHATSAPP",
     maxAgents: 3,
@@ -72,4 +71,17 @@ test("createRequest guarda una solicitud de ALQUILAR tal cual se envía", async 
     where: { id: request.id },
   });
   assert.equal(saved.operationType, "ALQUILAR");
+});
+
+test("createRequest toma siempre el nombre de la cuenta: el comprador no escribe otro", async () => {
+  const buyerProfile = await makeBuyerProfile();
+  // Aunque llegara un nombre en los datos, no se usa (la validación tampoco lo admite).
+  const request = await createRequest(buyerProfile.id, {
+    ...baseInput("COMPRAR"),
+    contactName: "Otra Persona",
+  } as CreateRequestInput);
+  createdRequestIds.push(request.id);
+
+  const saved = await prisma.propertyRequest.findUniqueOrThrow({ where: { id: request.id } });
+  assert.equal(saved.contactName, "Comprador de prueba", "el de la cuenta, no «Otra Persona»");
 });

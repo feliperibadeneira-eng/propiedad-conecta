@@ -146,9 +146,12 @@ export async function getRequestForAgentDetail(
   agentMatchProfile: AgentMatchProfile,
   requestId: string,
 ) {
+  // Sin nombre, teléfono ni correo del comprador: antes de comprar el lead el
+  // agente no los ve, así que ni siquiera se cargan.
   const request = await prisma.propertyRequest.findUnique({
     where: { id: requestId },
     include: { purchases: true, features: true },
+    omit: { contactName: true, contactPhone: true, contactEmail: true },
   });
   if (!request) return null;
 
@@ -185,6 +188,12 @@ export async function getRequestForAgentDetail(
   };
 }
 
+// La solicitud con lo que necesita la compuerta para proteger el apellido del
+// comprador (la compuerta quita esta relación de lo que devuelve).
+const REQUEST_FOR_GATE = {
+  include: { buyer: { select: { user: { select: { firstNames: true, lastNames: true } } } } },
+} as const;
+
 // Eventos de revelación del contacto del comprador que necesita la compuerta.
 const CONTACT_REVEALS_SELECT = {
   where: { direction: "BUYER_TO_AGENT" as const },
@@ -218,7 +227,7 @@ export async function getPurchasedLeadDetail(
   const purchase = await prisma.leadPurchase.findUnique({
     where: { requestId_agentId: { requestId, agentId: agentProfileId } },
     include: {
-      request: true,
+      request: REQUEST_FOR_GATE,
       payment: true,
       contactReveals: CONTACT_REVEALS_SELECT,
       contactReleaseRequests: PENDING_CONTACT_REQUEST_SELECT,
@@ -232,7 +241,7 @@ export async function getPurchasedLeadsForAgent(agentProfileId: string) {
   const purchases = await prisma.leadPurchase.findMany({
     where: { agentId: agentProfileId },
     include: {
-      request: true,
+      request: REQUEST_FOR_GATE,
       exchange: true,
       contactReveals: CONTACT_REVEALS_SELECT,
       contactReleaseRequests: PENDING_CONTACT_REQUEST_SELECT,

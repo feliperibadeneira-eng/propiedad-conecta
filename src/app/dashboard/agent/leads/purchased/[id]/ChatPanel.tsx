@@ -47,12 +47,17 @@ export function ChatPanel({
   // propiedad con «Enviar», que deja un mensaje en el chat), llegan mensajes en
   // `initialMessages` que el sondeo no entrega mientras el chat está vacío. Se
   // suman a los que ya se muestran, sin repetir ninguno.
+  //
+  // Si el servidor entrega otra vez un mensaje que el panel ya tenía, manda la
+  // versión del servidor: por ejemplo, tras «Ver contacto» el nombre del comprador
+  // pasa de «Luis M...» a completo sin recargar la página.
   const messages = useMemo(() => {
     if (!initialMessages) return polled;
+    const fromServer = new Map(initialMessages.map((m) => [m.id, m]));
     const known = new Set(polled.map((m) => m.id));
     const extra = initialMessages.filter((m) => !known.has(m.id));
-    if (extra.length === 0) return polled;
-    return [...polled, ...extra].sort(
+    const refreshed = polled.map((m) => fromServer.get(m.id) ?? m);
+    return [...refreshed, ...extra].sort(
       (a, b) => a.createdAt.getTime() - b.createdAt.getTime() || a.id.localeCompare(b.id),
     );
   }, [polled, initialMessages]);

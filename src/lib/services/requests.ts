@@ -18,6 +18,7 @@ export async function createRequest(
 
   const buyerProfile = await prisma.buyerProfile.findUniqueOrThrow({
     where: { id: buyerProfileId },
+    include: { user: { select: { name: true } } },
   });
 
   const features = Object.entries(input.features ?? {}).filter(
@@ -42,7 +43,8 @@ export async function createRequest(
       occupation: input.occupation || null,
       searchReason: input.searchReason || null,
       additionalNotes: input.additionalNotes || null,
-      contactName: input.contactName,
+      // Siempre el nombre de la cuenta (el comprador no lo edita).
+      contactName: buyerProfile.user.name,
       contactPhone: input.contactPhone,
       contactEmail: email,
       contactPreference: input.contactPreference,

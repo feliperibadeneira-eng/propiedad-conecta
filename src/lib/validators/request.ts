@@ -44,7 +44,8 @@ export const createRequestSchema = z
     searchReason: z.string().max(300).optional().or(z.literal("")),
     additionalNotes: z.string().max(500).optional().or(z.literal("")),
 
-    contactName: z.string().min(2).max(120),
+    // El nombre de contacto no se escribe: sale siempre de la cuenta del comprador
+    // (ver createRequest). Así nadie publica una solicitud con otro nombre.
     contactPhone: z.string().min(7).max(20),
     contactEmail: z.string().email().max(160).optional().or(z.literal("")),
     contactPreference: z.enum(["WHATSAPP", "LLAMADA", "EMAIL"]),

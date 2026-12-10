@@ -20,9 +20,14 @@ export function RegisterForm() {
       onSubmit={submitKeepingValues(formAction)}
       className="mt-6 space-y-4"
     >
-      <Field label="Nombre completo">
-        <input name="name" required className={inputBase} />
-      </Field>
+      <div className="grid gap-4 sm:grid-cols-2">
+        <Field label="Nombre(s)">
+          <input name="firstNames" required autoComplete="given-name" className={inputBase} />
+        </Field>
+        <Field label="Apellido(s)">
+          <input name="lastNames" required autoComplete="family-name" className={inputBase} />
+        </Field>
+      </div>
       <div className="grid gap-4 sm:grid-cols-2">
         <Field label="Email">
           <input name="email" type="email" required className={inputBase} />

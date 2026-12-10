@@ -14,7 +14,8 @@ export async function updateProfileAction(
   const user = await requireAgent();
 
   const parsed = agentProfileSchema.safeParse({
-    name: formData.get("name"),
+    firstNames: formData.get("firstNames"),
+    lastNames: formData.get("lastNames"),
     phone: formData.get("phone"),
     whatsapp: formData.get("whatsapp"),
     company: formData.get("company"),

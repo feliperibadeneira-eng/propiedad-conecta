@@ -11,7 +11,8 @@ export async function registerAgentAction(
   formData: FormData,
 ): Promise<RegisterState> {
   const parsed = agentRegisterSchema.safeParse({
-    name: formData.get("name"),
+    firstNames: formData.get("firstNames"),
+    lastNames: formData.get("lastNames"),
     email: formData.get("email"),
     password: formData.get("password"),
     phone: formData.get("phone"),

@@ -121,6 +121,90 @@ test("sin correo, `contact.email` es null", () => {
   assert.deepEqual(gated.contact, { visible: true, phone: PHONE, email: null });
 });
 
+// ---------- Nombre del comprador mientras el contacto está oculto ----------
+
+function purchaseOf(
+  name: string,
+  buyerNames: { firstNames: string | null; lastNames: string | null } | null,
+  overrides: Record<string, unknown> = {},
+) {
+  const base = purchase();
+  return {
+    ...base,
+    request: { ...base.request, contactName: name, ...(buyerNames ? { buyer: { user: buyerNames } } : {}) },
+    ...overrides,
+  };
+}
+
+test("sin el contacto, el agente ve los nombres y la inicial del apellido", () => {
+  const gated = withAgentContactGate(purchaseOf("Luis Morales", { firstNames: "Luis", lastNames: "Morales" }));
+  assert.equal(gated.request.contactName, "Luis M...");
+  assert.ok(!JSON.stringify(gated).includes("Morales"), "el apellido no sale por ninguna parte de la respuesta");
+});
+
+test("nombres compuestos: todos los nombres y la inicial del primer apellido", () => {
+  const gated = withAgentContactGate(
+    purchaseOf("María Fernanda Ortiz Vega", { firstNames: "María Fernanda", lastNames: "Ortiz Vega" }),
+  );
+  assert.equal(gated.request.contactName, "María Fernanda O...");
+  assert.ok(!JSON.stringify(gated).includes("Ortiz") && !JSON.stringify(gated).includes("Vega"));
+});
+
+test("cuenta anterior sin nombres separados: primera palabra e inicial de la última", () => {
+  assert.equal(withAgentContactGate(purchaseOf("Luis Morales", null)).request.contactName, "Luis M...");
+  assert.equal(
+    withAgentContactGate(purchaseOf("Luis Morales", { firstNames: null, lastNames: null })).request.contactName,
+    "Luis M...",
+  );
+});
+
+test("un nombre de una sola palabra queda tal cual", () => {
+  assert.equal(withAgentContactGate(purchaseOf("Ana", { firstNames: "Ana", lastNames: "X" })).request.contactName, "Ana");
+});
+
+test("con el contacto revelado, el agente ve el nombre completo", () => {
+  const gated = withAgentContactGate(
+    purchaseOf(
+      "Luis Morales",
+      { firstNames: "Luis", lastNames: "Morales" },
+      { contactReveals: [{ direction: "BUYER_TO_AGENT", method: "PHONE" }] },
+    ),
+  );
+  assert.equal(gated.contact.visible, true);
+  assert.equal(gated.request.contactName, "Luis Morales");
+});
+
+test("una revelación en sentido contrario (del agente al comprador) no descubre el nombre", () => {
+  const gated = withAgentContactGate(
+    purchaseOf(
+      "Luis Morales",
+      { firstNames: "Luis", lastNames: "Morales" },
+      { contactReveals: [{ direction: "AGENT_TO_BUYER", method: "PHONE" }] },
+    ),
+  );
+  assert.equal(gated.request.contactName, "Luis M...");
+});
+
+test("las compras anteriores a la regla conservan el nombre completo", () => {
+  const gated = withAgentContactGate(
+    purchaseOf("Luis Morales", { firstNames: "Luis", lastNames: "Morales" }, {
+      purchasedAt: new Date(BUYER_CONTACT_REVEAL_FROM.getTime() - 60_000),
+    }),
+  );
+  assert.equal(gated.contact.visible, true);
+  assert.equal(gated.request.contactName, "Luis Morales");
+});
+
+test("la cuenta del comprador (nombres y apellidos) nunca sale en la respuesta", () => {
+  for (const reveals of [[], [{ direction: "BUYER_TO_AGENT", method: "PHONE" as const }]]) {
+    const gated = withAgentContactGate(
+      purchaseOf("Luis Morales", { firstNames: "Luis", lastNames: "Morales" }, { contactReveals: reveals }),
+    );
+    assert.ok(!("buyer" in gated.request), "la relación con la cuenta se quita");
+    assert.ok(!JSON.stringify(gated).includes("lastNames"));
+  }
+});
+
 // ---------- Contacto externo del agente visto por el comprador ----------
 
 const AGENT = { whatsapp: "0998887777", user: { phone: "0990000000", email: "agente@example.com" } };

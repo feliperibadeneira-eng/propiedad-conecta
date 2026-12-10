@@ -1,4 +1,5 @@
 import { requireAgent } from "@/lib/auth";
+import { splitLegacyName } from "@/lib/personName";
 import { prisma } from "@/lib/db";
 import { getAgentStats } from "@/lib/services/agentProfile";
 import { DashboardHeader } from "@/components/DashboardHeader";
@@ -36,7 +37,11 @@ export default async function AgentProfilePage() {
         <div className="mt-6">
           <ProfileForm
             defaults={{
-              name: profile.user.name,
+              // Las cuentas anteriores a la separación solo tienen el nombre
+              // completo: se propone una división que la persona revisa.
+              ...(profile.user.firstNames && profile.user.lastNames
+                ? { firstNames: profile.user.firstNames, lastNames: profile.user.lastNames }
+                : splitLegacyName(profile.user.name)),
               phone: profile.user.phone ?? "",
               whatsapp: profile.whatsapp ?? "",
               company: profile.company ?? "",

@@ -72,7 +72,6 @@ async function makeCase() {
     ciudad: "Quito",
     priceMin: 100,
     priceMax: 500,
-    contactName: "Comprador",
     contactPhone: "0991111111",
     contactPreference: "WHATSAPP",
     maxAgents: 3,

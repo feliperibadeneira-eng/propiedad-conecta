@@ -3,6 +3,7 @@
 import "dotenv/config";
 import type { PrismaClient } from "../src/generated/prisma/client";
 import { hashPassword } from "../src/lib/password";
+import { splitLegacyName } from "../src/lib/personName";
 import { generateRandomPassword } from "../src/lib/secrets";
 import { describeTarget, DatabaseTargetError, isLocalDatabaseUrl } from "../src/lib/dbTarget";
 import { LocalInstanceError } from "../src/lib/localInstance";
@@ -85,6 +86,8 @@ async function main() {
     {
       email: "demo-agente@propiedadconecta.test",
       name: "María Fernanda Ortiz",
+      firstNames: "María Fernanda",
+      lastNames: "Ortiz",
       phone: "0991234567",
       company: "Ortiz Bienes Raíces",
       city: "Quito",
@@ -151,6 +154,9 @@ async function main() {
         email: a.email,
         passwordHash: await hashPassword(seedPassword),
         name: a.name,
+        ...(a.firstNames && a.lastNames
+          ? { firstNames: a.firstNames, lastNames: a.lastNames }
+          : (({ firstNames, lastNames }) => ({ firstNames, lastNames }))(splitLegacyName(a.name))),
         phone: a.phone,
         role: "AGENT",
       },
@@ -239,7 +245,8 @@ async function main() {
     { email: "comprador2@propiedadconecta.test", name: "Paola Chávez", phone: "0992223333" },
     { email: "comprador3@propiedadconecta.test", name: "Luis Morales", phone: "0993334444" },
     { email: "comprador4@propiedadconecta.test", name: "Sofía Naranjo", phone: "0994445555" },
-    { email: "comprador5@propiedadconecta.test", name: "Jorge Espín", phone: "0995556666" },
+    // Cuenta anterior a la separación de nombres y apellidos: solo tiene el nombre completo.
+    { email: "comprador5@propiedadconecta.test", name: "Jorge Espín", phone: "0995556666", legacyName: true },
   ];
 
   const buyers = [];
@@ -249,6 +256,9 @@ async function main() {
         email: b.email,
         passwordHash: await hashPassword(seedPassword),
         name: b.name,
+        ...(b.legacyName
+          ? {}
+          : (({ firstNames, lastNames }) => ({ firstNames, lastNames }))(splitLegacyName(b.name))),
         phone: b.phone,
         role: "BUYER",
       },

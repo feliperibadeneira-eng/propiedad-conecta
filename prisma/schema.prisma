@@ -164,7 +164,13 @@ model User {
   id           String   @id @default(uuid())
   email        String   @unique
   passwordHash String
+  // Nombre completo (nombres + apellidos): es lo que leen todas las pantallas.
   name         String
+  // El mismo nombre, por separado. Es lo que permite ocultar el apellido al
+  // agente mientras no tenga el contacto del comprador. Vacíos en las cuentas
+  // anteriores a esta separación (ver src/lib/personName.ts).
+  firstNames   String?
+  lastNames    String?
   phone        String?
   role         UserRole
   active       Boolean  @default(true)

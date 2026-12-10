@@ -576,6 +576,30 @@ rol `ADMIN`: eso no demuestra que puedas entrar con ella.
         aviso de que el lead ya no está activo.
   - [ ] Un lead que el agente libera también deja el chat cerrado.
 
+- [ ] Nombre(s) y apellido(s) por separado, y el agente ve «Luis M...» hasta tener
+      el contacto del comprador (lleva una migración: las columnas `firstNames` y
+      `lastNames` de `User`, vacías y sin tocar ningún dato; hace falta
+      `deploy:authorize` con `20261210120000_add_user_first_last_names` antes de
+      que el despliegue pueda publicarse). Con un agente y un comprador de prueba
+      nuevos (no las cuentas demo):
+  - [ ] Registro del comprador y del agente: casillas «Nombre(s)» y
+        «Apellido(s)», las dos obligatorias. Escribir números, un correo o una
+        dirección web en cualquiera de las dos se rechaza con un aviso.
+  - [ ] Con el comprador, `/buscar`: el nombre aparece como texto (el de la cuenta)
+        y ya no hay casilla para escribirlo. Publicar la solicitud.
+  - [ ] Con el agente, comprar ese lead: en «Mis leads» y en la ficha el nombre se
+        ve «Nombre A...» (nombres completos e inicial del primer apellido). El
+        chat muestra lo mismo sobre los mensajes del comprador.
+  - [ ] Pulsar «Ver contacto»: la ficha y el chat muestran el nombre completo.
+  - [ ] Una cuenta de comprador anterior a este cambio (por ejemplo una cuenta real
+        que ya tenía solicitudes): su lead se ve con la primera palabra y la
+        inicial de la última («María V...»).
+  - [ ] Con el administrador, un caso de devolución sigue mostrando el nombre
+        completo.
+  - [ ] «Mi perfil» del agente: «Nombre(s)» y «Apellido(s)». En una cuenta de
+        agente anterior aparecen con una división propuesta, que hay que revisar y
+        guardar.
+
 ## Qué queda pendiente después de esto
 
 - **Pagos**: siguen siendo 100% manuales (revisión humana de comprobantes).

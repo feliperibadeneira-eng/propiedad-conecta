@@ -26,7 +26,7 @@ export default async function BuscarPage() {
 
         {user?.role === "BUYER" ? (
           <div className="mt-8">
-            <RequestForm />
+            <RequestForm buyerName={user.name} />
           </div>
         ) : (
           <Card className="mt-8 p-7 text-center">

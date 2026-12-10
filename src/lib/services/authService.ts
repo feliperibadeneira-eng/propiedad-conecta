@@ -3,6 +3,7 @@ import { hashPassword, verifyPassword, createSession } from "@/lib/auth";
 import { getStartingCredits } from "@/lib/settings";
 import { isDemoEmail } from "@/lib/demoMode";
 import { isBlockedDemoAccount } from "@/lib/devFeatures";
+import { joinFullName } from "@/lib/personName";
 import {
   consumeLoginAttempt,
   loginBlockedMessage,
@@ -34,7 +35,9 @@ export async function registerAgent(input: AgentRegisterInput) {
       data: {
         email,
         passwordHash: await hashPassword(input.password),
-        name: input.name,
+        name: joinFullName(input.firstNames, input.lastNames),
+        firstNames: input.firstNames,
+        lastNames: input.lastNames,
         phone: input.phone,
         role: "AGENT",
       },
@@ -80,7 +83,9 @@ export async function registerBuyer(input: BuyerRegisterInput) {
       data: {
         email,
         passwordHash: await hashPassword(input.password),
-        name: `${input.firstName.trim()} ${input.lastName.trim()}`,
+        name: joinFullName(input.firstNames, input.lastNames),
+        firstNames: input.firstNames,
+        lastNames: input.lastNames,
         phone: input.phone,
         role: "BUYER",
       },

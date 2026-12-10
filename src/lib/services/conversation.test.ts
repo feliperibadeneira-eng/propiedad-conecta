@@ -12,11 +12,13 @@ import { hashPassword } from "../password";
 import {
   purchaseWithCredits,
   requestRefund,
+  revealBuyerContact,
   approveRefund,
   rejectRefund,
   updateRefundAuditChecklist,
   completeRefundAudit,
 } from "./purchase";
+import { getPurchasedLeadDetail, getPurchasedLeadsForAgent } from "./leads";
 import { createProperty, updateProperty } from "./properties";
 import { shareProperty, PropertyShareError } from "./propertyShares";
 import { addPropertyImages, retirePropertyImage } from "./propertyImages";
@@ -1278,4 +1280,104 @@ test("un mensaje y una solicitud de devolución simultáneos se ordenan: ningún
   });
   assert.equal(late, 0, "ningún mensaje posterior al momento de la solicitud");
   if (sent.status === "rejected") assert.match(String(sent.reason), CHAT_CERRADO);
+});
+
+// ---------- Nombre del comprador mientras el agente no tiene su contacto ----------
+
+// Un lead cuyo comprador se llama «Luis Morales», con la cuenta separada en
+// nombres y apellidos. Los nombres se fijan ANTES de comprar, como en la vida real.
+async function makeNamedLead(buyerNames: { firstNames: string | null; lastNames: string | null; name: string }) {
+  const { user: agentUser, profile: agentProfile } = await makeAgent(50);
+  const { user: buyerUser, buyerProfile, request } = await makeBuyerWithRequest();
+  await prisma.user.update({ where: { id: buyerUser.id }, data: buyerNames });
+  await prisma.propertyRequest.update({ where: { id: request.id }, data: { contactName: buyerNames.name } });
+  const purchase = await purchaseWithCredits({
+    agentUserId: agentUser.id,
+    agentProfileId: agentProfile.id,
+    requestId: request.id,
+  });
+  return { agentUser, agentProfile, buyerUser, buyerProfile, request, purchase };
+}
+
+const LUIS = { name: "Luis Morales", firstNames: "Luis", lastNames: "Morales" };
+
+test("«Mis leads»: el agente ve «Luis M...» hasta que tiene el contacto, y después el nombre completo", async () => {
+  const { agentUser, agentProfile, request } = await makeNamedLead(LUIS);
+
+  const hiddenDetail = await getPurchasedLeadDetail(agentProfile.id, request.id);
+  assert.equal(hiddenDetail!.request.contactName, "Luis M...");
+  assert.ok(!JSON.stringify(hiddenDetail).includes("Morales"), "el apellido no sale en el detalle");
+  const hiddenList = await getPurchasedLeadsForAgent(agentProfile.id);
+  const mine = hiddenList.find((p) => p.requestId === request.id)!;
+  assert.equal(mine.request.contactName, "Luis M...");
+  assert.ok(!JSON.stringify(mine).includes("Morales"), "ni en la lista");
+  assert.ok(!("buyer" in mine.request), "la cuenta del comprador no viaja");
+
+  await revealBuyerContact({ agentProfileId: agentProfile.id, agentUserId: agentUser.id, leadPurchaseId: mine.id });
+  const shown = await getPurchasedLeadDetail(agentProfile.id, request.id);
+  assert.equal(shown!.request.contactName, "Luis Morales");
+});
+
+test("una cuenta anterior (sin nombres separados) también se protege", async () => {
+  const { agentProfile, request } = await makeNamedLead({ name: "María Fernanda Ortiz Vega", firstNames: null, lastNames: null });
+  const detail = await getPurchasedLeadDetail(agentProfile.id, request.id);
+  assert.equal(detail!.request.contactName, "María V...");
+  assert.ok(!JSON.stringify(detail).includes("Ortiz"));
+});
+
+test("chat: el agente ve «Luis M...» sobre los mensajes del comprador; el comprador y el propio agente, su nombre completo", async () => {
+  const { agentUser, agentProfile, buyerUser, buyerProfile, purchase } = await makeNamedLead(LUIS);
+  await sendTextMessageAsBuyer({
+    buyerUserId: buyerUser.id,
+    buyerProfileId: buyerProfile.id,
+    leadPurchaseId: purchase.id,
+    body: "Hola, me interesa",
+  });
+  await sendTextMessageAsAgent({
+    agentUserId: agentUser.id,
+    agentProfileId: agentProfile.id,
+    leadPurchaseId: purchase.id,
+    body: "Con gusto",
+  });
+
+  const agentPage = await listMessagesForAgent(agentProfile.id, purchase.id);
+  const fromBuyer = agentPage.messages.find((m) => m.sender.role === "BUYER")!;
+  const fromAgent = agentPage.messages.find((m) => m.sender.role === "AGENT")!;
+  assert.equal(fromBuyer.sender.name, "Luis M...");
+  assert.equal(fromAgent.sender.name, "Agente de prueba", "el nombre del propio agente no se toca");
+  assert.ok(!JSON.stringify(agentPage).includes("Morales"), "el apellido no llega al navegador del agente");
+
+  // El sondeo (cada pocos segundos) aplica la misma regla.
+  const polled = await pollMessagesForAgent(agentProfile.id, agentUser.id, purchase.id, {
+    createdAt: new Date(0),
+    id: "00000000-0000-0000-0000-000000000000",
+  });
+  assert.ok(polled.messages.some((m) => m.sender.name === "Luis M..."));
+  assert.ok(!JSON.stringify(polled).includes("Morales"));
+
+  // El comprador ve su nombre completo.
+  const buyerPage = await listMessagesForBuyer(buyerProfile.id, purchase.id);
+  assert.equal(buyerPage.messages.find((m) => m.sender.role === "BUYER")!.sender.name, "Luis Morales");
+});
+
+test("chat: con el contacto revelado, el agente ve el nombre completo del comprador", async () => {
+  const { agentUser, agentProfile, buyerUser, buyerProfile, purchase } = await makeNamedLead(LUIS);
+  await sendTextMessageAsBuyer({
+    buyerUserId: buyerUser.id,
+    buyerProfileId: buyerProfile.id,
+    leadPurchaseId: purchase.id,
+    body: "Hola",
+  });
+  await revealBuyerContact({ agentProfileId: agentProfile.id, agentUserId: agentUser.id, leadPurchaseId: purchase.id });
+  const page = await listMessagesForAgent(agentProfile.id, purchase.id);
+  assert.equal(page.messages.find((m) => m.sender.role === "BUYER")!.sender.name, "Luis Morales");
+});
+
+test("el aviso guardado para el agente al comprar lleva el nombre protegido", async () => {
+  const { agentUser } = await makeNamedLead(LUIS);
+  const notice = await prisma.notification.findFirstOrThrow({
+    where: { userId: agentUser.id, type: "lead_purchased_agent" },
+  });
+  assert.match(notice.message, /Luis M\.\.\./);
+  assert.doesNotMatch(notice.message, /Morales/);
 });

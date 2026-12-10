@@ -1,7 +1,9 @@
 import { z } from "zod";
+import { firstNamesSchema, lastNamesSchema } from "./personName";
 
 export const agentRegisterSchema = z.object({
-  name: z.string().min(2).max(120),
+  firstNames: firstNamesSchema,
+  lastNames: lastNamesSchema,
   email: z.string().email().max(160),
   password: z.string().min(8).max(72),
   phone: z.string().min(7).max(20),
@@ -17,8 +19,8 @@ export const loginSchema = z.object({
 export type LoginInput = z.infer<typeof loginSchema>;
 
 export const buyerRegisterSchema = z.object({
-  firstName: z.string().min(2).max(80),
-  lastName: z.string().min(2).max(80),
+  firstNames: firstNamesSchema,
+  lastNames: lastNamesSchema,
   email: z.string().email().max(160),
   password: z.string().min(8).max(72),
   phone: z.string().min(7).max(20),
