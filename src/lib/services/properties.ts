@@ -28,7 +28,7 @@ export async function listAgentProperties(agentProfileId: string) {
     include: {
       // Solo el id de la portada, nunca los bytes — un listado no debe
       // traer binarios de imagen.
-      images: { where: { isPrimary: true }, take: 1, select: { id: true } },
+      images: { where: { isPrimary: true, retiredAt: null }, take: 1, select: { id: true } },
     },
   });
 }
@@ -38,6 +38,7 @@ export async function getAgentPropertyDetail(agentProfileId: string, propertyId:
     where: { id: propertyId, agentId: agentProfileId },
     include: {
       images: {
+        where: { retiredAt: null },
         orderBy: { sortOrder: "asc" },
         select: { id: true, isPrimary: true, sortOrder: true },
       },

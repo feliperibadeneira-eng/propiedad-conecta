@@ -105,6 +105,13 @@ export function PropertyPhotosManager({
         </div>
       )}
 
+      {photos.length > 0 && (
+        <p className="text-xs text-muted-2">
+          Si eliminas una foto de una propiedad que ya compartiste con un comprador, deja de mostrarse pero se
+          conserva para la revisión de devoluciones.
+        </p>
+      )}
+
       {remainingSlots > 0 && (
         <form
           action={formAction}

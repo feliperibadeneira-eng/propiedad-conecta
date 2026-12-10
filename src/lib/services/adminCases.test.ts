@@ -20,6 +20,7 @@ import {
 } from "./conversation";
 import { createProperty, updateProperty } from "./properties";
 import { shareProperty } from "./propertyShares";
+import { addPropertyImages, retirePropertyImage } from "./propertyImages";
 import { Prisma } from "@/generated/prisma/client";
 import { parsePropertySnapshot } from "@/lib/propertySnapshot";
 import {
@@ -712,7 +713,106 @@ test("borrar una foto después de compartir se detecta", async () => {
   await prisma.propertyImage.delete({ where: { id: victim.id } });
 
   const shown = await shownShare(c, admin.id, refund.id, message.id);
-  assert.deepEqual(shown.sharedProperty?.changes, [{ label: "Fotos", before: "3", after: "2" }]);
+  assert.deepEqual(shown.sharedProperty?.changes, [{ label: "Fotos", before: "3", after: "2 (1 retirada)" }]);
+});
+
+// ---------- Fotos de lo que se compartió ----------
+
+test("el administrador ve las fotos que se compartieron, en el orden en que se compartieron", async () => {
+  const admin = await makeUser("ADMIN");
+  const c = await makeCase();
+  const { property, message } = await shareOne(c, { photos: 3 });
+  const refund = await openRefund(c);
+  const ids = (
+    await prisma.propertyImage.findMany({ where: { propertyId: property.id }, orderBy: { sortOrder: "asc" }, select: { id: true } })
+  ).map((i) => i.id);
+
+  const photos = (await shownShare(c, admin.id, refund.id, message.id)).sharedProperty?.photos;
+  assert.ok(photos);
+  assert.deepEqual(photos.original?.map((p) => p.id), ids);
+  assert.ok(photos.original?.every((p) => p.stored && p.retiredAt === null));
+  assert.equal(photos.originalCount, 3);
+  assert.deepEqual(photos.addedAfter, []);
+});
+
+test("una foto que el agente retiró después de compartir sigue a la vista, con la fecha en que la quitó", async () => {
+  const admin = await makeUser("ADMIN");
+  const c = await makeCase();
+  const { property, message } = await shareOne(c, { photos: 3 });
+  const victim = await prisma.propertyImage.findFirstOrThrow({ where: { propertyId: property.id, isPrimary: false } });
+  await retirePropertyImage(c.agentProfile.id, property.id, victim.id);
+  const refund = await openRefund(c);
+
+  const shown = await shownShare(c, admin.id, refund.id, message.id);
+  const original = shown.sharedProperty?.photos?.original;
+  assert.equal(original?.length, 3, "las tres fotos originales siguen en la lista");
+  const retired = original?.find((p) => p.id === victim.id);
+  assert.ok(retired?.stored, "el archivo se conserva");
+  assert.ok(retired?.retiredAt instanceof Date, "y se sabe cuándo se quitó");
+  assert.equal(original?.filter((p) => p.retiredAt !== null).length, 1, "solo esa está marcada");
+  assert.deepEqual(shown.sharedProperty?.changes, [{ label: "Fotos", before: "3", after: "2 (1 retirada)" }]);
+});
+
+test("reemplazar una foto después de pedir la devolución deja visible la original y marca la nueva", async () => {
+  const admin = await makeUser("ADMIN");
+  const c = await makeCase();
+  const { property, message } = await shareOne(c, { photos: 2 });
+  const refund = await openRefund(c);
+  const original = await prisma.propertyImage.findFirstOrThrow({ where: { propertyId: property.id, isPrimary: false } });
+
+  await retirePropertyImage(c.agentProfile.id, property.id, original.id);
+  const [added] = await addPropertyImages(c.agentProfile.id, property.id, [
+    { data: new Uint8Array([9, 9, 9]), mimeType: "image/png" },
+  ]);
+
+  const shown = await shownShare(c, admin.id, refund.id, message.id);
+  const photos = shown.sharedProperty?.photos;
+  assert.ok(photos?.original?.some((p) => p.id === original.id && p.stored && p.retiredAt), "la original sigue a la vista");
+  assert.ok(!photos?.original?.some((p) => p.id === added.id), "la nueva no se hace pasar por original");
+  assert.deepEqual(photos?.addedAfter, [added.id], "y la nueva figura como agregada después");
+  assert.deepEqual(shown.sharedProperty?.changes, [{ label: "Fotos", before: "2", after: "2 (1 retirada, 1 nueva)" }]);
+});
+
+test("una foto cuyo archivo ya no existe figura como no conservada, sin romper el caso", async () => {
+  const admin = await makeUser("ADMIN");
+  const c = await makeCase();
+  const { property, message } = await shareOne(c, { photos: 2 });
+  const refund = await openRefund(c);
+  const gone = await prisma.propertyImage.findFirstOrThrow({ where: { propertyId: property.id, isPrimary: false } });
+  await prisma.propertyImage.delete({ where: { id: gone.id } });
+
+  const original = (await shownShare(c, admin.id, refund.id, message.id)).sharedProperty?.photos?.original;
+  assert.equal(original?.length, 2);
+  assert.deepEqual(original?.map((p) => p.stored).sort(), [false, true]);
+});
+
+test("una copia de la versión 1 (sin lista de fotos) solo dice cuántas había", async () => {
+  const admin = await makeUser("ADMIN");
+  const c = await makeCase();
+  const { message } = await shareOne(c, { photos: 2 });
+  const stored = await prisma.conversationMessage.findUniqueOrThrow({ where: { id: message.id } });
+  const { photoIds: _lista, ...rest } = stored.propertySnapshot as Record<string, unknown>;
+  await prisma.conversationMessage.update({
+    where: { id: message.id },
+    data: { propertySnapshot: { ...rest, version: 1 } as Prisma.InputJsonValue },
+  });
+  const refund = await openRefund(c);
+
+  const photos = (await shownShare(c, admin.id, refund.id, message.id)).sharedProperty?.photos;
+  assert.equal(photos?.original, null);
+  assert.equal(photos?.originalCount, 2);
+  assert.deepEqual(photos?.addedAfter, []);
+});
+
+test("un mensaje sin copia no trae fotos originales", async () => {
+  const admin = await makeUser("ADMIN");
+  const c = await makeCase();
+  const { message } = await shareOne(c, { legacy: true, photos: 1 });
+  const refund = await openRefund(c);
+
+  const shown = await shownShare(c, admin.id, refund.id, message.id);
+  assert.equal(shown.sharedProperty?.source, "current");
+  assert.equal(shown.sharedProperty?.photos, null);
 });
 
 test("reenviar la misma propiedad no crea otro mensaje: el caso sigue mostrando lo que se compartió la primera vez", async () => {

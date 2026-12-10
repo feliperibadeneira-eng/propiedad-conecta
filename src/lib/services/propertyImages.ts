@@ -38,7 +38,7 @@ async function assertOwnsProperty(agentProfileId: string, propertyId: string) {
 export async function listPropertyImages(agentProfileId: string, propertyId: string) {
   await assertOwnsProperty(agentProfileId, propertyId);
   return prisma.propertyImage.findMany({
-    where: { propertyId },
+    where: { propertyId, retiredAt: null },
     orderBy: { sortOrder: "asc" },
     select: { id: true, mimeType: true, isPrimary: true, sortOrder: true, createdAt: true },
   });
@@ -52,8 +52,9 @@ export async function addPropertyImages(
   await assertOwnsProperty(agentProfileId, propertyId);
   if (files.length === 0) return [];
 
+  // Las fotos retiradas no cuentan: ya no forman parte de la propiedad.
   const existing = await prisma.propertyImage.findMany({
-    where: { propertyId },
+    where: { propertyId, retiredAt: null },
     select: { sortOrder: true, isPrimary: true },
   });
   if (existing.length + files.length > MAX_IMAGES_PER_PROPERTY) {
@@ -84,22 +85,31 @@ export async function addPropertyImages(
   );
 }
 
-export async function deletePropertyImage(
+// «Eliminar» una foto la retira, no la borra: deja de verse para el agente y el
+// comprador, pero el archivo se conserva para que el administrador pueda ver, en
+// un caso de devolución, lo que se compartió. La aplicación no borra filas de
+// PropertyImage (un test de código fuente lo vigila).
+export async function retirePropertyImage(
   agentProfileId: string,
   propertyId: string,
   imageId: string,
 ) {
   await assertOwnsProperty(agentProfileId, propertyId);
-  const image = await prisma.propertyImage.findFirst({ where: { id: imageId, propertyId } });
+  const image = await prisma.propertyImage.findFirst({
+    where: { id: imageId, propertyId, retiredAt: null },
+  });
   if (!image) throw new Error("Foto no encontrada");
 
-  await prisma.propertyImage.delete({ where: { id: imageId } });
+  await prisma.propertyImage.update({
+    where: { id: imageId },
+    data: { retiredAt: new Date(), isPrimary: false },
+  });
 
-  // Si borramos la portada y quedan otras fotos, promovemos la siguiente
+  // Si retiramos la portada y quedan otras fotos, promovemos la siguiente
   // en orden — igual que arriba, nunca dejamos fotos sin portada.
   if (image.isPrimary) {
     const next = await prisma.propertyImage.findFirst({
-      where: { propertyId },
+      where: { propertyId, retiredAt: null },
       orderBy: { sortOrder: "asc" },
     });
     if (next) {
@@ -114,14 +124,19 @@ export async function setPrimaryPropertyImage(
   imageId: string,
 ) {
   await assertOwnsProperty(agentProfileId, propertyId);
-  const image = await prisma.propertyImage.findFirst({ where: { id: imageId, propertyId } });
+  const image = await prisma.propertyImage.findFirst({
+    where: { id: imageId, propertyId, retiredAt: null },
+  });
   if (!image) throw new Error("Foto no encontrada");
 
   // Prisma no soporta índices únicos parciales en su DSL, así que la
   // exclusividad "una sola portada por propiedad" se garantiza acá: limpiar
   // todas y marcar solo la elegida, en una transacción.
   await prisma.$transaction([
-    prisma.propertyImage.updateMany({ where: { propertyId }, data: { isPrimary: false } }),
+    prisma.propertyImage.updateMany({
+      where: { propertyId, retiredAt: null },
+      data: { isPrimary: false },
+    }),
     prisma.propertyImage.update({ where: { id: imageId }, data: { isPrimary: true } }),
   ]);
 }
@@ -134,7 +149,7 @@ export async function reorderPropertyImages(
 ) {
   await assertOwnsProperty(agentProfileId, propertyId);
   const images = await prisma.propertyImage.findMany({
-    where: { propertyId },
+    where: { propertyId, retiredAt: null },
     orderBy: { sortOrder: "asc" },
     select: { id: true, sortOrder: true },
   });

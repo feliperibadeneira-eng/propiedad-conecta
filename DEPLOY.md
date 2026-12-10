@@ -422,6 +422,24 @@ rol `ADMIN`: eso no demuestra que puedas entrar con ella.
         el cambio con el valor de antes y el de ahora.
   - [ ] Si se envían más de 10 mensajes en un minuto, el botón muestra el aviso de
         que se va demasiado rápido en vez de una página de error.
+- [ ] Fotos originales para el administrador (lleva una migración: la columna
+      `retiredAt` de `PropertyImage`, así que hace falta `deploy:authorize` con
+      el nombre de esa migración antes de que el despliegue pueda publicarse).
+      Con una cuenta de agente de prueba, un lead comprado con chat y una
+      propiedad con 3 fotos:
+  - [ ] Compartir la propiedad («Enviar») y, en la edición de la propiedad,
+        pulsar «Eliminar» en una foto: desaparece de la galería del agente, que
+        lee debajo «…se conserva para la revisión de devoluciones».
+  - [ ] Pedir la devolución de ese lead. En `/admin/devoluciones/<id>`, el
+        mensaje de la propiedad muestra «Fotos que se compartieron (3)» con las
+        tres miniaturas, la eliminada con «Retirada el …», y cada miniatura abre
+        la foto completa en otra pestaña.
+  - [ ] Subir otra foto a esa propiedad después de compartirla: en el caso
+        aparece en «Fotos agregadas después de compartir», y el cambio sale en
+        la lista «La propiedad cambió después de compartirse» (Fotos: 3 → 3 (1
+        retirada, 1 nueva)).
+  - [ ] Con la cuenta de otro agente, abrir la dirección de una de esas fotos
+        (`/api/propiedades/fotos/<id>`): no la muestra.
 
 ## Qué queda pendiente después de esto
 
