@@ -8,6 +8,9 @@ import {
   type SendConversationMessageState,
 } from "./actions";
 import { useConversationPolling } from "@/hooks/useConversationPolling";
+import { useChatClosed } from "@/hooks/useChatClosed";
+import { ChatClosedNotice } from "@/components/ChatClosedNotice";
+import type { ChatClosedReason } from "@/lib/chatStatus";
 import { Button } from "@/components/ui/Button";
 import { inputBase } from "@/components/ui/Field";
 import { formatRelativeTime } from "@/lib/format";
@@ -26,17 +29,22 @@ export function ConversationPanel({
   leadPurchaseId,
   currentUserId,
   initialMessages,
+  chatClosed,
   sharedProperties = [],
 }: {
   leadPurchaseId: string;
   currentUserId: string;
   initialMessages: ConversationMessage[] | null;
+  // Por qué el chat no acepta mensajes (devolución pendiente, lead terminado) o
+  // null si está abierto. El sondeo lo mantiene al día.
+  chatClosed: ChatClosedReason | null;
   // Propiedades compartidas en esta conversación, para abrirlas desde el chat.
   sharedProperties?: BuyerSharedProperty[];
 }) {
   // Fase 1 (mayor visibilidad): abierto por defecto en vez de detrás de
   // "Ver conversación" — igual que ya era el chat del agente.
   const [open, setOpen] = useState(true);
+  const [closed, setClosed] = useChatClosed(chatClosed);
   // initialMessages llega en orden descendente (más reciente primero, igual
   // que listMessagesPage); acá se guarda en orden ascendente desde el
   // principio para que el polling solo tenga que anexar al final.
@@ -83,6 +91,7 @@ export function ConversationPanel({
       const last = messages[messages.length - 1];
       const after = last ? { createdAt: last.createdAt, id: last.id } : null;
       const result = await pollConversationAction(leadPurchaseId, after);
+      setClosed(result.chatClosed);
       if (result.messages.length === 0) return;
       setMessages((prev) => {
         const existingIds = new Set(prev.map((m) => m.id));
@@ -129,7 +138,9 @@ export function ConversationPanel({
           <div ref={listRef} className="flex max-h-96 flex-col gap-3 overflow-y-auto">
             {messages.length === 0 ? (
               <p className="text-sm text-muted-2">
-                Todavía no hay mensajes. Envía el primero para iniciar la conversación.
+                {closed
+                  ? "No hay mensajes en esta conversación."
+                  : "Todavía no hay mensajes. Envía el primero para iniciar la conversación."}
               </p>
             ) : (
               messages.map((m) => {
@@ -177,25 +188,31 @@ export function ConversationPanel({
             )}
           </div>
 
-          <form
-            ref={formRef}
-            action={formAction}
-            onSubmit={submitKeepingValues(formAction)}
-            className="mt-3 flex items-start gap-2"
-          >
-            <input
-              name="body"
-              placeholder="Escribe un mensaje..."
-              required
-              maxLength={2000}
-              disabled={pending}
-              className={inputBase}
-            />
-            <Button type="submit" disabled={pending}>
-              {pending ? "Enviando..." : "Enviar"}
-            </Button>
-          </form>
-          {state.error && <p className="mt-2 text-sm text-danger">{state.error}</p>}
+          {closed ? (
+            <ChatClosedNotice reason={closed} className="mt-3" />
+          ) : (
+            <>
+              <form
+                ref={formRef}
+                action={formAction}
+                onSubmit={submitKeepingValues(formAction)}
+                className="mt-3 flex items-start gap-2"
+              >
+                <input
+                  name="body"
+                  placeholder="Escribe un mensaje..."
+                  required
+                  maxLength={2000}
+                  disabled={pending}
+                  className={inputBase}
+                />
+                <Button type="submit" disabled={pending}>
+                  {pending ? "Enviando..." : "Enviar"}
+                </Button>
+              </form>
+              {state.error && <p className="mt-2 text-sm text-danger">{state.error}</p>}
+            </>
+          )}
         </div>
       )}
     </div>

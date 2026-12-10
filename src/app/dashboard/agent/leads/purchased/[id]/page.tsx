@@ -31,6 +31,7 @@ import { RequestRefundDialog } from "../RequestRefundDialog";
 import { RevealContactDialog } from "../RevealContactDialog";
 import { ContactReleaseRequestCard } from "../ContactReleaseRequestCard";
 import { ChatPanel } from "./ChatPanel";
+import { chatClosedReason } from "@/lib/chatStatus";
 import { listEvidenceForAgent, occupiesQuota } from "@/lib/services/evidence";
 import { isEvidenceStorageAvailable } from "@/lib/storage";
 import { EvidenceList } from "@/components/EvidenceList";
@@ -83,6 +84,9 @@ export default async function PurchasedLeadDetailPage({
   }
 
   const active = OCCUPYING_STATUSES.includes(purchase.status);
+  // Con el chat cerrado (devolución pendiente, lead devuelto o liberado) tampoco
+  // se pueden enviar propiedades: «Enviar» deja un mensaje en el chat.
+  const chatClosed = chatClosedReason(purchase.status);
   // Ver comentario equivalente en ../page.tsx: releaseLead ya no acepta
   // REFUND_REQUESTED, así que el botón se gatea con
   // MODIFIABLE_BY_LEGACY_ACTIONS, no con OCCUPYING_STATUSES.
@@ -204,6 +208,11 @@ export default async function PurchasedLeadDetailPage({
             Comparte una propiedad disponible con este comprador. Solo tú la ves hasta que la
             envías.
           </p>
+          {chatClosed && (
+            <p className="mt-2 text-sm text-muted-2">
+              No puedes enviar propiedades mientras el chat esté cerrado.
+            </p>
+          )}
           {availableProperties.length === 0 ? (
             <p className="mt-4 text-sm text-muted-2">
               No tienes propiedades disponibles para compartir ahora mismo.
@@ -223,6 +232,8 @@ export default async function PurchasedLeadDetailPage({
                     </div>
                     {alreadyShared ? (
                       <Badge tone="success">Compartida</Badge>
+                    ) : chatClosed ? (
+                      <span className="text-xs text-muted-2">No disponible</span>
                     ) : (
                       <SharePropertyButton leadPurchaseId={purchase.id} propertyId={p.id} />
                     )}
@@ -237,6 +248,7 @@ export default async function PurchasedLeadDetailPage({
           leadPurchaseId={purchase.id}
           currentUserId={user.id}
           initialMessages={initialMessages}
+          chatClosed={chatClosed}
         />
 
         <Card className="mt-6 p-6">
