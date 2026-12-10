@@ -43,3 +43,17 @@ export const buyerOutcomeSchema = z.object({
     "KEEP_SEARCHING",
   ]),
 });
+
+// «Mi perfil» del comprador: solo sus contactos. El nombre no se puede cambiar
+// (de él depende lo que ve el agente) y el correo de acceso tampoco, por ahora.
+export const buyerContactSchema = z.object({
+  phone: z
+    .string()
+    .trim()
+    .min(7, "Escribe un teléfono válido.")
+    .max(20, "El teléfono es demasiado largo."),
+  contactPreference: z.enum(["WHATSAPP", "LLAMADA", "EMAIL"], {
+    message: "Elige cómo prefieres que te contacten.",
+  }),
+});
+export type BuyerContactInput = z.infer<typeof buyerContactSchema>;

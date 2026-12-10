@@ -4,6 +4,7 @@ import { getCurrentUser } from "@/lib/auth";
 import { PublicNav } from "@/components/PublicNav";
 import { Card } from "@/components/ui/Card";
 import { buttonClasses } from "@/components/ui/Button";
+import { getBuyerContact } from "@/lib/services/buyerProfile";
 import { RequestForm } from "./RequestForm";
 
 export const dynamic = "force-dynamic";
@@ -11,6 +12,8 @@ export const metadata = { title: "Publica tu solicitud — Propiedad Conecta" };
 
 export default async function BuscarPage() {
   const user = await getCurrentUser();
+  const contact =
+    user?.role === "BUYER" && user.buyerProfileId ? await getBuyerContact(user.buyerProfileId) : null;
 
   return (
     <>
@@ -24,9 +27,9 @@ export default async function BuscarPage() {
           y solo lo hacen si tienen algo que realmente coincide.
         </p>
 
-        {user?.role === "BUYER" ? (
+        {user?.role === "BUYER" && contact ? (
           <div className="mt-8">
-            <RequestForm buyerName={user.name} />
+            <RequestForm buyerName={user.name} contactDefaults={contact} />
           </div>
         ) : (
           <Card className="mt-8 p-7 text-center">

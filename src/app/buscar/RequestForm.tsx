@@ -12,7 +12,7 @@ import {
   CONTACT_PREFERENCE_LABELS,
 } from "@/lib/enums";
 import { submitKeepingValues } from "@/lib/submitKeepingValues";
-import type { PropertyType } from "@/generated/prisma/enums";
+import type { ContactPreference, PropertyType } from "@/generated/prisma/enums";
 
 const initialState: CreateRequestState = {};
 
@@ -25,7 +25,14 @@ const checkboxFeatures: { key: FieldKey; label: string }[] = [
   { key: "hasSecurity", label: "Seguridad" },
 ];
 
-export function RequestForm({ buyerName }: { buyerName: string }) {
+export function RequestForm({
+  buyerName,
+  contactDefaults,
+}: {
+  buyerName: string;
+  // Lo que el comprador guardó en «Mi perfil»: se propone en cada solicitud nueva.
+  contactDefaults: { phone: string; contactPreference: ContactPreference };
+}) {
   const [state, formAction, pending] = useActionState(
     createRequestAction,
     initialState,
@@ -246,13 +253,23 @@ export function RequestForm({ buyerName }: { buyerName: string }) {
             </p>
           </div>
           <Field label="Teléfono / WhatsApp" error={err.contactPhone}>
-            <input name="contactPhone" className={inputBase} placeholder="0991234567" required />
+            <input
+              name="contactPhone"
+              className={inputBase}
+              placeholder="0991234567"
+              defaultValue={contactDefaults.phone}
+              required
+            />
           </Field>
           <Field label="Email" error={err.contactEmail} hint="Opcional">
             <input name="contactEmail" type="email" className={inputBase} />
           </Field>
           <Field label="Preferencia de contacto" error={err.contactPreference}>
-            <select name="contactPreference" className={inputBase} defaultValue="WHATSAPP">
+            <select
+              name="contactPreference"
+              className={inputBase}
+              defaultValue={contactDefaults.contactPreference}
+            >
               {Object.entries(CONTACT_PREFERENCE_LABELS).map(([v, l]) => (
                 <option key={v} value={v}>
                   {l}
