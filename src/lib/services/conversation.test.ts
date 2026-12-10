@@ -9,7 +9,15 @@ import { test, after } from "node:test";
 import assert from "node:assert/strict";
 import { prisma } from "../db";
 import { hashPassword } from "../password";
-import { purchaseWithCredits, requestRefund, revealBuyerContact } from "./purchase";
+import {
+  purchaseWithCredits,
+  requestRefund,
+  revealBuyerContact,
+  approveRefund,
+  rejectRefund,
+  updateRefundAuditChecklist,
+  completeRefundAudit,
+} from "./purchase";
 import { getPurchasedLeadDetail, getPurchasedLeadsForAgent } from "./leads";
 import { createProperty, updateProperty } from "./properties";
 import { shareProperty, PropertyShareError } from "./propertyShares";
@@ -1011,6 +1019,267 @@ test("devolución «no respondió»: el plazo cuenta desde el primer mensaje del
   });
   const refund = await requestRefund(refundParams);
   assert.equal(refund.category, "NO_RESPONSE");
+});
+
+// ---------- Chat cerrado mientras hay una devolución (y cuando el lead termina) ----------
+
+const CHAT_CERRADO = /El chat está cerrado mientras se revisa una solicitud de devolución/;
+const CHAT_TERMINADO = /Este chat está cerrado porque el lead ya no está activo/;
+
+async function makeAdmin() {
+  const user = await prisma.user.create({
+    data: {
+      email: `test-conversation-admin-${RUN_ID}-${createdUserIds.length}@test.local`,
+      passwordHash: await hashPassword("test12345"),
+      name: "Admin de prueba",
+      phone: "0990000001",
+      role: "ADMIN",
+    },
+  });
+  createdUserIds.push(user.id);
+  return user;
+}
+
+// El administrador solo puede decidir una devolución cuando completó su auditoría.
+async function completeAuditFor(refundRequestId: string, adminUserId: string) {
+  await updateRefundAuditChecklist({
+    refundRequestId,
+    patch: {
+      reviewedClaimInfo: true,
+      reviewedOriginalRequest: true,
+      reviewedConversation: true,
+      reviewedOperationHistory: true,
+      reviewedContactReveal: true,
+      reviewedPaymentAndCredits: true,
+    },
+  });
+  await completeRefundAudit({ refundRequestId, adminUserId });
+}
+
+// Un lead con una conversación en marcha (el agente ya escribió), listo para pedir
+// una devolución de la categoría que se quiera.
+async function makeLeadWithRefund(category: "NO_RESPONSE" | "LEAD_QUALITY" | "PLATFORM_ERROR") {
+  const lead = await makeLeadPurchase();
+  const message = await sendTextMessageAsAgent({
+    agentUserId: lead.agentUser.id,
+    agentProfileId: lead.agentProfile.id,
+    leadPurchaseId: lead.purchase.id,
+    body: "Hola, ¿sigues interesado?",
+  });
+  if (category === "NO_RESPONSE") {
+    await prisma.leadPurchase.update({
+      where: { id: lead.purchase.id },
+      data: { contactedAt: new Date(message.createdAt.getTime() - 49 * 60 * 60 * 1000) },
+    });
+  }
+  const refund = await requestRefund({
+    agentProfileId: lead.agentProfile.id,
+    agentUserId: lead.agentUser.id,
+    leadPurchaseId: lead.purchase.id,
+    category,
+    reason: "Motivo de prueba",
+  });
+  return { ...lead, refund };
+}
+
+async function messageCount(conversationLeadPurchaseId: string) {
+  return prisma.conversationMessage.count({
+    where: { conversation: { leadPurchaseId: conversationLeadPurchaseId } },
+  });
+}
+
+for (const category of ["NO_RESPONSE", "LEAD_QUALITY", "PLATFORM_ERROR"] as const) {
+  test(`devolución «${category}» solicitada: el agente ya no puede escribir ni enviar propiedades, y el comprador tampoco`, async () => {
+    const { agentUser, agentProfile, buyerUser, buyerProfile, purchase } = await makeLeadWithRefund(category);
+    const property = await makeProperty(agentProfile.id);
+    const before = await messageCount(purchase.id);
+
+    await assert.rejects(
+      sendTextMessageAsAgent({
+        agentUserId: agentUser.id,
+        agentProfileId: agentProfile.id,
+        leadPurchaseId: purchase.id,
+        body: "¿Me respondes por favor?",
+      }),
+      (e) => e instanceof ConversationError && CHAT_CERRADO.test(e.message),
+    );
+    await assert.rejects(
+      sendTextMessageAsBuyer({
+        buyerUserId: buyerUser.id,
+        buyerProfileId: buyerProfile.id,
+        leadPurchaseId: purchase.id,
+        body: "Sí, aquí estoy",
+      }),
+      (e) => e instanceof ConversationError && CHAT_CERRADO.test(e.message),
+    );
+    await assert.rejects(
+      sendPropertyShareMessage({
+        agentUserId: agentUser.id,
+        agentProfileId: agentProfile.id,
+        leadPurchaseId: purchase.id,
+        propertyId: property.id,
+      }),
+      (e) => e instanceof ConversationError && CHAT_CERRADO.test(e.message),
+    );
+
+    assert.equal(await messageCount(purchase.id), before, "no se creó ningún mensaje");
+    assert.equal(
+      await prisma.propertyShare.count({ where: { leadPurchaseId: purchase.id } }),
+      0,
+      "rechazar el envío tampoco deja la propiedad como compartida",
+    );
+  });
+}
+
+test("con el chat cerrado las dos partes siguen pudiendo leer la conversación", async () => {
+  const { agentProfile, buyerProfile, purchase } = await makeLeadWithRefund("LEAD_QUALITY");
+  const agentPage = await listMessagesForAgent(agentProfile.id, purchase.id);
+  const buyerPage = await listMessagesForBuyer(buyerProfile.id, purchase.id);
+  assert.equal(agentPage.messages.length, 1);
+  assert.equal(buyerPage.messages.length, 1);
+});
+
+test("el sondeo avisa si el chat está cerrado, para que el panel abierto se actualice solo", async () => {
+  const lead = await makeLeadPurchase();
+  const cursor = { createdAt: new Date(0), id: "00000000-0000-0000-0000-000000000000" };
+  const agentOpen = await pollMessagesForAgent(lead.agentProfile.id, lead.agentUser.id, lead.purchase.id, cursor);
+  const buyerOpen = await pollMessagesForBuyer(lead.buyerProfile.id, lead.buyerUser.id, lead.purchase.id, cursor);
+  assert.equal(agentOpen.chatClosed, null, "abierto mientras no hay devolución");
+  assert.equal(buyerOpen.chatClosed, null);
+
+  await prisma.leadPurchase.update({ where: { id: lead.purchase.id }, data: { status: "REFUND_REQUESTED" } });
+  const agentClosed = await pollMessagesForAgent(lead.agentProfile.id, lead.agentUser.id, lead.purchase.id, cursor);
+  const buyerClosed = await pollMessagesForBuyer(lead.buyerProfile.id, lead.buyerUser.id, lead.purchase.id, cursor);
+  assert.equal(agentClosed.chatClosed, "REFUND_PENDING");
+  assert.equal(buyerClosed.chatClosed, "REFUND_PENDING");
+});
+
+test("si el administrador rechaza la devolución, el chat se vuelve a abrir solo", async () => {
+  const { agentUser, agentProfile, buyerUser, buyerProfile, purchase, refund } = await makeLeadWithRefund("LEAD_QUALITY");
+  const admin = await makeAdmin();
+  await assert.rejects(
+    sendTextMessageAsAgent({
+      agentUserId: agentUser.id,
+      agentProfileId: agentProfile.id,
+      leadPurchaseId: purchase.id,
+      body: "Mientras tanto",
+    }),
+    CHAT_CERRADO,
+  );
+
+  await completeAuditFor(refund.id, admin.id);
+  await rejectRefund({ adminUserId: admin.id, refundRequestId: refund.id, decisionReason: "Insuficiente" });
+
+  const fromAgent = await sendTextMessageAsAgent({
+    agentUserId: agentUser.id,
+    agentProfileId: agentProfile.id,
+    leadPurchaseId: purchase.id,
+    body: "Ya puedo escribir otra vez",
+  });
+  const fromBuyer = await sendTextMessageAsBuyer({
+    buyerUserId: buyerUser.id,
+    buyerProfileId: buyerProfile.id,
+    leadPurchaseId: purchase.id,
+    body: "Yo también",
+  });
+  assert.equal(fromAgent.type, "TEXT");
+  assert.equal(fromBuyer.type, "TEXT");
+});
+
+test("si el administrador aprueba la devolución, el chat sigue cerrado (el lead ya no está activo)", async () => {
+  const { agentUser, agentProfile, buyerUser, buyerProfile, purchase, refund } = await makeLeadWithRefund("LEAD_QUALITY");
+  const admin = await makeAdmin();
+  await completeAuditFor(refund.id, admin.id);
+  await approveRefund({ adminUserId: admin.id, refundRequestId: refund.id, decisionReason: "Correcto" });
+
+  await assert.rejects(
+    sendTextMessageAsAgent({
+      agentUserId: agentUser.id,
+      agentProfileId: agentProfile.id,
+      leadPurchaseId: purchase.id,
+      body: "¿Hola?",
+    }),
+    (e) => e instanceof ConversationError && CHAT_TERMINADO.test(e.message),
+  );
+  await assert.rejects(
+    sendTextMessageAsBuyer({
+      buyerUserId: buyerUser.id,
+      buyerProfileId: buyerProfile.id,
+      leadPurchaseId: purchase.id,
+      body: "¿Hola?",
+    }),
+    (e) => e instanceof ConversationError && CHAT_TERMINADO.test(e.message),
+  );
+});
+
+test("un lead liberado por el agente también cierra el chat", async () => {
+  const { agentUser, agentProfile, purchase } = await makeLeadPurchase();
+  await prisma.leadPurchase.update({ where: { id: purchase.id }, data: { status: "RELEASED" } });
+  await assert.rejects(
+    sendTextMessageAsAgent({
+      agentUserId: agentUser.id,
+      agentProfileId: agentProfile.id,
+      leadPurchaseId: purchase.id,
+      body: "¿Hola?",
+    }),
+    (e) => e instanceof ConversationError && CHAT_TERMINADO.test(e.message),
+  );
+});
+
+test("un mensaje rechazado por chat cerrado no deja rastro: ni mensaje ni cambio de estado del lead", async () => {
+  const { agentUser, agentProfile, purchase } = await makeLeadPurchase();
+  await prisma.leadPurchase.update({ where: { id: purchase.id }, data: { status: "REFUND_REQUESTED" } });
+  await assert.rejects(
+    sendTextMessageAsAgent({
+      agentUserId: agentUser.id,
+      agentProfileId: agentProfile.id,
+      leadPurchaseId: purchase.id,
+      body: "Hola",
+    }),
+    CHAT_CERRADO,
+  );
+  const lp = await prisma.leadPurchase.findUniqueOrThrow({ where: { id: purchase.id } });
+  assert.equal(lp.status, "REFUND_REQUESTED");
+  assert.equal(lp.contactedAt, null);
+});
+
+test("un mensaje y una solicitud de devolución simultáneos se ordenan: ningún mensaje queda escrito después de pedirla", async () => {
+  const { agentUser, agentProfile, purchase } = await makeLeadPurchase();
+  const message = await sendTextMessageAsAgent({
+    agentUserId: agentUser.id,
+    agentProfileId: agentProfile.id,
+    leadPurchaseId: purchase.id,
+    body: "Primer mensaje",
+  });
+  await prisma.leadPurchase.update({
+    where: { id: purchase.id },
+    data: { contactedAt: new Date(message.createdAt.getTime() - 49 * 60 * 60 * 1000) },
+  });
+
+  const [sent, refunded] = await Promise.allSettled([
+    sendTextMessageAsAgent({
+      agentUserId: agentUser.id,
+      agentProfileId: agentProfile.id,
+      leadPurchaseId: purchase.id,
+      body: "Mensaje al mismo tiempo",
+    }),
+    requestRefund({
+      agentProfileId: agentProfile.id,
+      agentUserId: agentUser.id,
+      leadPurchaseId: purchase.id,
+      category: "NO_RESPONSE",
+      reason: "No responde",
+    }),
+  ]);
+  assert.equal(refunded.status, "fulfilled", "la devolución se registra");
+
+  const lp = await prisma.leadPurchase.findUniqueOrThrow({ where: { id: purchase.id } });
+  assert.equal(lp.status, "REFUND_REQUESTED");
+  const late = await prisma.conversationMessage.count({
+    where: { conversation: { leadPurchaseId: purchase.id }, createdAt: { gt: lp.refundRequestedAt! } },
+  });
+  assert.equal(late, 0, "ningún mensaje posterior al momento de la solicitud");
+  if (sent.status === "rejected") assert.match(String(sent.reason), CHAT_CERRADO);
 });
 
 // ---------- Nombre del comprador mientras el agente no tiene su contacto ----------

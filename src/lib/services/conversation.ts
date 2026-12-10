@@ -10,8 +10,27 @@ import {
 import { detectPossibleContactInfo, type ContactDetectionType } from "@/lib/contactDetection";
 import { buyerContactVisibleToAgent } from "@/lib/services/contactAccess";
 import { maskedPersonName } from "@/lib/personName";
+import { chatClosedReason, CHAT_CLOSED_TEXT, type ChatClosedReason } from "@/lib/chatStatus";
+import type { LeadPurchaseStatus } from "@/generated/prisma/enums";
 
 export class ConversationError extends Error {}
+
+// Bloquea la fila del lead y comprueba que el chat siga abierto. Va DENTRO de la
+// transacción que crea el mensaje, con el mismo bloqueo (FOR UPDATE) que usa
+// requestRefund: si una devolución y un mensaje coinciden, se ordenan. O el
+// mensaje entra antes de la devolución, o ve el lead ya en «devolución
+// solicitada» y se rechaza. Nunca queda un mensaje escrito después de pedirla.
+async function assertChatOpen(tx: Db, leadPurchaseId: string): Promise<void> {
+  const rows = await tx.$queryRaw<{ status: LeadPurchaseStatus }[]>`
+    SELECT status FROM "LeadPurchase" WHERE id = ${leadPurchaseId} FOR UPDATE
+  `;
+  const status = rows[0]?.status;
+  if (!status) {
+    throw new ConversationError("Conversación no encontrada o no te pertenece.");
+  }
+  const closed = chatClosedReason(status);
+  if (closed) throw new ConversationError(CHAT_CLOSED_TEXT[closed]);
+}
 
 // La copia de la propiedad (propertySnapshot) es para la revisión del
 // administrador. Las partes no la necesitan, así que no sale en lo que se
@@ -62,6 +81,7 @@ export async function getConversationForAgent(
 ) {
   const conversation = await prisma.conversation.findFirst({
     where: { leadPurchaseId, leadPurchase: { agentId: agentProfileId } },
+    include: { leadPurchase: { select: { status: true } } },
   });
   if (!conversation) {
     throw new ConversationError("Conversación no encontrada o no te pertenece.");
@@ -78,6 +98,7 @@ export async function getConversationForBuyer(
       leadPurchaseId,
       leadPurchase: { request: { buyerId: buyerProfileId } },
     },
+    include: { leadPurchase: { select: { status: true } } },
   });
   if (!conversation) {
     throw new ConversationError("Conversación no encontrada o no te pertenece.");
@@ -274,6 +295,10 @@ async function markConversationRead(conversationId: string, viewerUserId: string
 export type PollResult = {
   messages: Awaited<ReturnType<typeof listMessagesAfter>>;
   markedReadCount: number;
+  // Si el chat está cerrado en este momento. Va en cada sondeo para que un panel
+  // que ya estaba abierto cambie solo (por ejemplo cuando la otra parte pide una
+  // devolución, o cuando se rechaza y el chat se vuelve a abrir).
+  chatClosed: ChatClosedReason | null;
 };
 
 export async function pollMessagesForAgent(
@@ -287,7 +312,11 @@ export async function pollMessagesForAgent(
     listMessagesAfter(conversation.id, after),
     markConversationRead(conversation.id, agentUserId),
   ]);
-  return { messages: await maskBuyerNameForAgent(leadPurchaseId, messages), markedReadCount };
+  return {
+    messages: await maskBuyerNameForAgent(leadPurchaseId, messages),
+    markedReadCount,
+    chatClosed: chatClosedReason(conversation.leadPurchase.status),
+  };
 }
 
 export async function pollMessagesForBuyer(
@@ -301,7 +330,11 @@ export async function pollMessagesForBuyer(
     listMessagesAfter(conversation.id, after),
     markConversationRead(conversation.id, buyerUserId),
   ]);
-  return { messages: await withBuyerChatTitles(conversation.leadPurchaseId, messages), markedReadCount };
+  return {
+    messages: await withBuyerChatTitles(conversation.leadPurchaseId, messages),
+    markedReadCount,
+    chatClosed: chatClosedReason(conversation.leadPurchase.status),
+  };
 }
 
 // ---------- Contadores de no leídos ----------
@@ -475,6 +508,7 @@ export async function sendTextMessageAsAgent(params: {
   const body = parseTextBody(params.body);
 
   return prisma.$transaction(async (tx) => {
+    await assertChatOpen(tx, params.leadPurchaseId);
     const message = await tx.conversationMessage.create({
       data: {
         conversationId: conversation.id,
@@ -505,15 +539,18 @@ export async function sendTextMessageAsBuyer(params: {
   await assertNotRateLimited(conversation.id, params.buyerUserId);
   const body = parseTextBody(params.body);
 
-  return prisma.conversationMessage.create({
-    data: {
-      conversationId: conversation.id,
-      senderUserId: params.buyerUserId,
-      type: "TEXT",
-      body,
-    },
-    include: { sender: { select: SENDER_SELECT } },
-    omit: PARTY_OMIT,
+  return prisma.$transaction(async (tx) => {
+    await assertChatOpen(tx, params.leadPurchaseId);
+    return tx.conversationMessage.create({
+      data: {
+        conversationId: conversation.id,
+        senderUserId: params.buyerUserId,
+        type: "TEXT",
+        body,
+      },
+      include: { sender: { select: SENDER_SELECT } },
+      omit: PARTY_OMIT,
+    });
   });
 }
 
@@ -562,7 +599,9 @@ export async function sendPropertyShareMessage(params: {
   if (parsed.data.body) assertNoBlockedContactInfo(parsed.data.body);
 
   return prisma.$transaction(async (tx) => {
-    await tx.$queryRaw`SELECT id FROM "LeadPurchase" WHERE id = ${params.leadPurchaseId} FOR UPDATE`;
+    // Bloquea la fila del lead (como antes) y, además, comprueba que el chat siga
+    // abierto: con una devolución pendiente no se puede compartir una propiedad.
+    await assertChatOpen(tx, params.leadPurchaseId);
 
     // PropertyShareError (propiedad ajena, inexistente o no DISPONIBLE) se propaga
     // sin envolver: ya describe exactamente lo que falló.
