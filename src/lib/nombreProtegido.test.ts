@@ -92,3 +92,24 @@ test("el panel del chat del agente adopta la versión del servidor de los mensaj
   const panel = read("app/dashboard/agent/leads/purchased/[id]/ChatPanel.tsx");
   assert.match(panel, /fromServer\.get\(m\.id\)/);
 });
+
+test("«Mi perfil» del comprador solo deja cambiar los contactos: ni nombre ni correo de acceso", () => {
+  const form = read("app/dashboard/buyer/perfil/BuyerContactForm.tsx");
+  assert.match(form, /name="phone"/);
+  assert.match(form, /name="contactPreference"/);
+  for (const forbidden of ["name", "email", "firstNames", "lastNames", "contactName"]) {
+    assert.doesNotMatch(form, new RegExp(`name="${forbidden}"`), `el formulario no tiene «${forbidden}»`);
+  }
+  const action = read("app/dashboard/buyer/perfil/actions.ts");
+  assert.doesNotMatch(action, /formData\.get\("(name|email|firstNames|lastNames)"\)/);
+  // El servicio que guarda no escribe ni el nombre ni el correo.
+  const service = read("lib/services/buyerProfile.ts");
+  assert.doesNotMatch(service, /\b(name|firstNames|lastNames|email)\s*:/);
+});
+
+test("«Mi perfil» del comprador se vuelve a montar con lo guardado (no usa reset)", () => {
+  // Con `reset()` la lista de preferencia volvía a su valor anterior tras guardar.
+  const form = read("app/dashboard/buyer/perfil/BuyerContactForm.tsx");
+  assert.match(form, /key=\{`\$\{defaults\.phone\}\|\$\{defaults\.contactPreference\}`\}/);
+  assert.doesNotMatch(form, /\.reset\(\)/);
+});

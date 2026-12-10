@@ -8,6 +8,7 @@ import {
   ConversationError,
 } from "@/lib/services/conversation";
 import { DashboardHeader } from "@/components/DashboardHeader";
+import { BUYER_NAV_LINKS } from "../../nav";
 import { Card } from "@/components/ui/Card";
 import { Badge } from "@/components/ui/Badge";
 import { buttonClasses } from "@/components/ui/Button";
@@ -138,7 +139,7 @@ export default async function BuyerRequestDetailPage({
     <>
       <DashboardHeader
         userName={user.name}
-        links={[{ href: "/dashboard/buyer", label: "Mis solicitudes" }]}
+        links={BUYER_NAV_LINKS}
         initialUnreadCount={totalUnread}
       />
       <main className="mx-auto w-full max-w-3xl flex-1 px-4 py-8">

@@ -561,6 +561,20 @@ rol `ADMIN`: eso no demuestra que puedas entrar con ella.
         agente anterior aparecen con una división propuesta, que hay que revisar y
         guardar.
 
+- [ ] «Mi perfil» del comprador (no lleva migración ni `deploy:authorize`; se
+      despliega después del bloque de nombre y apellido separados). Con una cuenta
+      de comprador de prueba que tenga una solicitud activa:
+  - [ ] En el menú aparece «Mi perfil»; la página muestra el nombre y el correo de
+        acceso como texto, sin casilla para cambiarlos.
+  - [ ] Cambiar el teléfono y la preferencia y guardar: aparece «Contacto
+        actualizado en N solicitudes activas». Al recargar, los valores quedan.
+  - [ ] En `/buscar` (solicitud nueva) el teléfono y la preferencia vienen ya
+        escritos con lo guardado en el perfil.
+  - [ ] Con un agente que ya compró ese lead y pidió «Ver contacto»: la ficha
+        muestra el teléfono nuevo.
+  - [ ] Una solicitud cerrada conserva el teléfono que tenía.
+  - [ ] Un teléfono muy corto («123») se rechaza con un aviso.
+
 ## Qué queda pendiente después de esto
 
 - **Pagos**: siguen siendo 100% manuales (revisión humana de comprobantes).
