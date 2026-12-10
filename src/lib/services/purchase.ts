@@ -31,6 +31,7 @@ import {
   MODIFIABLE_BY_LEGACY_ACTIONS,
   REACTIVATION_ELIGIBLE_STATUSES,
 } from "@/lib/services/constants";
+import { refundBlock, refundBlockMessage } from "@/lib/refundEligibility";
 import {
   getReactivationHours,
   getRefundEligibleHours,
@@ -1129,18 +1130,8 @@ export function isEligibleForRefundCategory(
   },
   refundEligibleHours: number,
 ): boolean {
-  if (category !== "PLATFORM_ERROR" && purchase.externalContactRevealedAt !== null) {
-    return false;
-  }
-  if (category === "NO_RESPONSE") {
-    if (purchase.status !== "CONTACTED") return false;
-    if (!purchase.contactedAt) return false;
-    const elapsedHours =
-      (Date.now() - purchase.contactedAt.getTime()) / (1000 * 60 * 60);
-    return elapsedHours >= refundEligibleHours;
-  }
-  // LEAD_QUALITY / PLATFORM_ERROR: cualquier estado activo, sin ventana de horas.
-  return MODIFIABLE_BY_LEGACY_ACTIONS.includes(purchase.status);
+  // La regla y sus causas viven en refundEligibility.ts; aquí solo se responde sí o no.
+  return refundBlock(category, purchase, refundEligibleHours) === null;
 }
 
 // El agente pide la devolución de su crédito (sección 8): solo queda
@@ -1203,12 +1194,11 @@ export async function requestRefund(params: {
       );
     }
 
-    if (!isEligibleForRefundCategory(params.category, lp, refundEligibleHours)) {
-      throw new PurchaseError(
-        params.category === "NO_RESPONSE"
-          ? `Todavía no pasaron las ${refundEligibleHours}h desde que marcaste "Contacté al lead", ya se reveló contacto externo, o este lead no está en un estado que permita pedir devolución.`
-          : "Este lead no está en un estado que permita pedir devolución, o ya se reveló contacto externo.",
-      );
+    // Misma regla de siempre, pero el error dice cuál es la causa y, si solo falta
+    // tiempo, desde cuándo se podrá pedir.
+    const block = refundBlock(params.category, lp, refundEligibleHours);
+    if (block) {
+      throw new PurchaseError(refundBlockMessage(block, params.category));
     }
 
     const cas = await tx.leadPurchase.updateMany({

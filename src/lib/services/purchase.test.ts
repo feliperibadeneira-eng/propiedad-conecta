@@ -40,7 +40,8 @@ import { getUnlockCost } from "./credits";
 import { createProperty } from "./properties";
 import { createRequestSchema } from "../validators/request";
 import { requestRefundSchema, decisionReasonSchema } from "../validators/refund";
-import { getContactProtectionHours } from "../settings";
+import { getContactProtectionHours, getRefundEligibleHours } from "../settings";
+import { formatDateTime } from "../format";
 import { recordStatusChange } from "./requests";
 import { logAudit } from "./audit";
 
@@ -1276,6 +1277,69 @@ test("requestRefund: categoría no elegible (NO_RESPONSE sobre un lead que no es
   );
   const count = await prisma.refundRequest.count({ where: { leadPurchaseId: purchase.id } });
   assert.equal(count, 0, "una categoría no elegible nunca debe crear la RefundRequest");
+});
+
+// El error dice la causa concreta (antes era un solo texto con tres causas posibles).
+async function refundErrorMessage(
+  c: Awaited<ReturnType<typeof setupPurchasedLead>>,
+  category: "NO_RESPONSE" | "LEAD_QUALITY" | "PLATFORM_ERROR",
+): Promise<string> {
+  try {
+    await requestRefund({
+      agentProfileId: c.agent.profile.id,
+      agentUserId: c.agent.user.id,
+      leadPurchaseId: c.purchase.id,
+      category,
+      reason: "Prueba",
+    });
+  } catch (err) {
+    assert.ok(err instanceof PurchaseError);
+    return err.message;
+  }
+  assert.fail("debía rechazarse");
+}
+
+test("requestRefund: el error explica la causa — falta marcar «Contacté al lead»", async () => {
+  const c = await setupPurchasedLead(); // PURCHASED, nunca contactado
+  const text = await refundErrorMessage(c, "NO_RESPONSE");
+  assert.match(text, /Primero marca «Contacté al lead»/);
+});
+
+test("requestRefund: el error dice desde cuándo se podrá pedir cuando solo falta tiempo", async () => {
+  const c = await setupPurchasedLead();
+  const contactedAt = new Date(Date.now() - 10 * 60 * 60 * 1000);
+  await prisma.leadPurchase.update({ where: { id: c.purchase.id }, data: { status: "CONTACTED", contactedAt } });
+  const hours = await getRefundEligibleHours();
+
+  const text = await refundErrorMessage(c, "NO_RESPONSE");
+  assert.match(text, new RegExp(`Todavía no pasaron las ${hours} horas`));
+  assert.ok(
+    text.includes(formatDateTime(new Date(contactedAt.getTime() + hours * 60 * 60 * 1000))),
+    "incluye la fecha y hora exactas desde las que se podrá pedir",
+  );
+  assert.equal(await prisma.refundRequest.count({ where: { leadPurchaseId: c.purchase.id } }), 0);
+});
+
+test("requestRefund: el error dice que ya compartió su contacto y qué categoría sigue disponible", async () => {
+  const c = await setupPurchasedLead();
+  await markContactedLongAgo(c.purchase.id);
+  await revealOwnContact({
+    agentProfileId: c.agent.profile.id,
+    agentUserId: c.agent.user.id,
+    leadPurchaseId: c.purchase.id,
+    methods: ["PHONE"],
+    noticeVersion: "v1",
+  });
+  const text = await refundErrorMessage(c, "NO_RESPONSE");
+  assert.match(text, /Ya compartiste tu contacto/);
+  assert.match(text, /Error de la plataforma/);
+});
+
+test("requestRefund: el error dice que el lead ya no está activo", async () => {
+  const c = await setupPurchasedLead();
+  await prisma.leadPurchase.update({ where: { id: c.purchase.id }, data: { status: "RELEASED" } });
+  const text = await refundErrorMessage(c, "LEAD_QUALITY");
+  assert.match(text, /ya no está activo.*«Liberado»/);
 });
 
 test("decisionReasonSchema: rechaza vacío/solo espacios y demasiado largo, acepta un texto normal", () => {

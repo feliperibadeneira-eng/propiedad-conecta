@@ -23,6 +23,7 @@ import {
 } from "@/lib/enums";
 import { adminNavLinks } from "../../nav";
 import { SharedPhotosForCase } from "./SharedPhotosForCase";
+import { CaseTimeline } from "./CaseTimeline";
 
 // Cada visita se registra en la auditoría: nunca debe servirse desde una caché.
 export const dynamic = "force-dynamic";
@@ -144,6 +145,8 @@ export default async function AdminRefundCasePage({
             </p>
           )}
         </Card>
+
+        <CaseTimeline timeline={data.timeline} />
 
         <Card className="mt-6 p-5">
           <h2 className="font-semibold">Conversación</h2>
