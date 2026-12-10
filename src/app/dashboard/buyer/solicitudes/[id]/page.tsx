@@ -1,6 +1,7 @@
 import { notFound } from "next/navigation";
 import { requireBuyer } from "@/lib/auth";
 import { getBuyerRequestDetail } from "@/lib/services/requests";
+import { viewShareForBuyer } from "@/lib/services/buyerSharedProperties";
 import {
   listMessagesForBuyer,
   getUnreadCountsByLeadPurchaseForBuyer,
@@ -117,21 +118,11 @@ export default async function BuyerRequestDetailPage({
       unreadCount,
       lastActivityAt,
       initialMessages: messages,
-      propertyShares: p.propertyShares.map((share) => ({
-        id: share.id,
-        property: share.property
-          ? {
-              id: share.property.id,
-              title: share.property.title,
-              price: share.property.price.toString(),
-              status: share.property.status,
-              provincia: share.property.provincia,
-              ciudad: share.property.ciudad,
-              sector: share.property.sector,
-              imageId: share.property.images[0]?.id ?? null,
-            }
-          : null,
-      })),
+      // El servidor decide qué ve el comprador de cada propiedad compartida (la de
+      // hoy o, con una devolución solicitada, la versión compartida).
+      propertyShares: p.propertyShares.map((share) =>
+        viewShareForBuyer(share, { status: p.status, refundRequestCount: p._count.refundRequests }),
+      ),
     };
   });
 

@@ -441,6 +441,26 @@ rol `ADMIN`: eso no demuestra que puedas entrar con ella.
   - [ ] Con la cuenta de otro agente, abrir la dirección de una de esas fotos
         (`/api/propiedades/fotos/<id>`): no la muestra.
 
+- [ ] Visor de propiedades compartidas para el comprador (no lleva migración;
+      se despliega después de que la migración de las fotos originales ya esté
+      aplicada). Con un comprador de prueba, un lead comprado con chat y una
+      propiedad de 3 fotos compartida con «Enviar»:
+  - [ ] En la solicitud del comprador, la tarjeta de la propiedad compartida
+        muestra la miniatura y «Ver propiedad»; al pulsarla se abre una ventana
+        encima de la página con las fotos (flechas y miniaturas), título,
+        precio, ubicación y características, sin la descripción. Se cierra con
+        la X, con Escape o con un clic en el fondo.
+  - [ ] En el chat, el mensaje de la propiedad compartida tiene su propio
+        «Ver propiedad» que abre la misma ventana.
+  - [ ] Antes de pedir devolución: si el agente cambia el precio o sube otra
+        foto, el comprador ve el cambio.
+  - [ ] Pedir la devolución de ese lead (desde la cuenta del agente). Después, si
+        el agente cambia el título, el precio o las fotos, el comprador sigue
+        viendo lo que se compartió, con la nota «Versión compartida el …», y el
+        título del mensaje en el chat tampoco cambia.
+  - [ ] Con otra cuenta de comprador, abrir `/api/propiedades/fotos/<id>` de una
+        de esas fotos: no la muestra.
+
 ## Qué queda pendiente después de esto
 
 - **Pagos**: siguen siendo 100% manuales (revisión humana de comprobantes).

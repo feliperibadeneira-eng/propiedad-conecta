@@ -5,8 +5,8 @@ import { secureFileResponse } from "@/lib/secureFileResponse";
 
 // Las fotos de una propiedad son privadas: este endpoint es el único lugar que
 // lee los bytes, y quién puede verlas se decide en getPropertyImageForViewer
-// (agente dueño; administrador solo para casos de devolución), siempre en el
-// servidor y antes de devolver nada.
+// (agente dueño; administrador solo para casos de devolución; comprador solo las
+// de lo que le compartieron), siempre en el servidor y antes de devolver nada.
 export async function GET(
   _req: Request,
   { params }: { params: Promise<{ id: string }> },
@@ -18,7 +18,12 @@ export async function GET(
 
   const { id } = await params;
   const result = await getPropertyImageForViewer(
-    { id: user.id, role: user.role, agentProfileId: user.agentProfileId },
+    {
+      id: user.id,
+      role: user.role,
+      agentProfileId: user.agentProfileId,
+      buyerProfileId: user.buyerProfileId,
+    },
     id,
   );
   if (!result.ok) {
