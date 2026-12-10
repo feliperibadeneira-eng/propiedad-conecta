@@ -1,7 +1,7 @@
 import Link from "next/link";
 import { MessageCircle } from "lucide-react";
 import { requireAgent } from "@/lib/auth";
-import { getPurchasedLeadsForAgent } from "@/lib/services/leads";
+import { getPurchasedLeadsForAgent, getAgentOwnContact } from "@/lib/services/leads";
 import { getAgentLeadDashboard } from "@/lib/services/agentProfile";
 import { getUnreadCountsByLeadPurchaseForAgent } from "@/lib/services/conversation";
 import { getRefundEligibleHours } from "@/lib/settings";
@@ -12,7 +12,7 @@ import { Card } from "@/components/ui/Card";
 import { Badge } from "@/components/ui/Badge";
 import { buttonClasses } from "@/components/ui/Button";
 import { WhatsAppButton } from "@/components/WhatsAppButton";
-import { formatDate } from "@/lib/format";
+import { formatDate, formatDateTime } from "@/lib/format";
 import {
   PROPERTY_TYPE_LABELS,
   LEAD_PURCHASE_STATUS_LABELS,
@@ -24,6 +24,7 @@ import { markAppointmentAction } from "./actions";
 import { ReleaseLeadDialog } from "./ReleaseLeadDialog";
 import { RequestRefundDialog } from "./RequestRefundDialog";
 import { RevealContactDialog } from "./RevealContactDialog";
+import { ContactReleaseRequestCard } from "./ContactReleaseRequestCard";
 import { isEvidenceStorageAvailable } from "@/lib/storage";
 import type { LeadPurchaseStatus } from "@/generated/prisma/enums";
 
@@ -62,6 +63,11 @@ export default async function PurchasedLeadsPage({
     getUnreadCountsByLeadPurchaseForAgent(user.agentProfileId!, user.id),
   ]);
 
+  // Solicitudes de contacto externo que esperan la respuesta del agente. Sus datos
+  // propios (lo que compartiría) solo se consultan si hay alguna.
+  const pendingContactRequests = purchases.filter((p) => p.contactReleaseRequests.length > 0).length;
+  const ownContact = pendingContactRequests > 0 ? await getAgentOwnContact(user.agentProfileId!) : null;
+
   const activeFilter = FILTERS.find((f) => f.value === (status ?? "")) ?? FILTERS[0];
   const filtered = activeFilter.statuses
     ? purchases.filter((p) => activeFilter.statuses!.includes(p.status))
@@ -82,6 +88,18 @@ export default async function PurchasedLeadsPage({
       />
       <main className="mx-auto w-full max-w-4xl flex-1 px-4 py-8">
         <h1 className="text-2xl font-bold tracking-tight">Mis leads</h1>
+
+        {pendingContactRequests > 0 && (
+          <p
+            role="status"
+            className="mt-4 rounded-card border border-accent/40 bg-accent/5 px-4 py-3 text-sm font-medium"
+          >
+            {pendingContactRequests === 1
+              ? "Tienes 1 solicitud de contacto externo pendiente."
+              : `Tienes ${pendingContactRequests} solicitudes de contacto externo pendientes.`}{" "}
+            <span className="font-normal text-muted">Respóndelas en las tarjetas de abajo.</span>
+          </p>
+        )}
 
         <div className="mt-5 grid grid-cols-3 gap-3 sm:grid-cols-6">
           <Stat label="Créditos disponibles" value={user.agentCreditsBalance ?? 0} />
@@ -176,6 +194,15 @@ export default async function PurchasedLeadsPage({
                     )}
                     <span>Prefiere: {p.request.contactPreference}</span>
                   </div>
+
+                  {p.contactReleaseRequests[0] && ownContact && (
+                    <ContactReleaseRequestCard
+                      contactReleaseRequestId={p.contactReleaseRequests[0].id}
+                      buyerName={p.request.contactName}
+                      requestedAtLabel={formatDateTime(p.contactReleaseRequests[0].requestedAt)}
+                      own={ownContact}
+                    />
+                  )}
 
                   <div className="mt-4 flex flex-wrap gap-2">
                     {p.contact.visible ? (

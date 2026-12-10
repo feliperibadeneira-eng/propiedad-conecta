@@ -1,7 +1,7 @@
 import { notFound } from "next/navigation";
 import { ShieldCheck } from "lucide-react";
 import { requireAgent } from "@/lib/auth";
-import { getPurchasedLeadDetail } from "@/lib/services/leads";
+import { getPurchasedLeadDetail, getAgentOwnContact } from "@/lib/services/leads";
 import { listAgentProperties } from "@/lib/services/properties";
 import { listSharedPropertiesForAgent } from "@/lib/services/propertyShares";
 import { getRefundEligibleHours } from "@/lib/settings";
@@ -29,6 +29,7 @@ import { SharePropertyButton } from "./SharePropertyButton";
 import { ReleaseLeadDialog } from "../ReleaseLeadDialog";
 import { RequestRefundDialog } from "../RequestRefundDialog";
 import { RevealContactDialog } from "../RevealContactDialog";
+import { ContactReleaseRequestCard } from "../ContactReleaseRequestCard";
 import { ChatPanel } from "./ChatPanel";
 import { chatClosedReason } from "@/lib/chatStatus";
 import { listEvidenceForAgent, occupiesQuota } from "@/lib/services/evidence";
@@ -55,10 +56,12 @@ export default async function PurchasedLeadDetailPage({
   ]);
   if (!purchase) notFound();
 
-  const [myProperties, sharedProperties, refundRequests] = await Promise.all([
+  const pendingContactRequest = purchase.contactReleaseRequests[0] ?? null;
+  const [myProperties, sharedProperties, refundRequests, ownContact] = await Promise.all([
     listAgentProperties(user.agentProfileId!),
     listSharedPropertiesForAgent(user.agentProfileId!, purchase.id),
     listEvidenceForAgent(user.agentProfileId!, purchase.id),
+    pendingContactRequest ? getAgentOwnContact(user.agentProfileId!) : Promise.resolve(null),
   ]);
   const canUpload = await isEvidenceStorageAvailable();
   // El límite de tamaño es del caso: suman todas sus solicitudes.
@@ -143,6 +146,15 @@ export default async function PurchasedLeadDetailPage({
             value={`${purchase.creditsUsed} crédito${purchase.creditsUsed > 1 ? "s" : ""}`}
           />
         </Card>
+
+        {pendingContactRequest && ownContact && (
+          <ContactReleaseRequestCard
+            contactReleaseRequestId={pendingContactRequest.id}
+            buyerName={purchase.request.contactName}
+            requestedAtLabel={formatDateTime(pendingContactRequest.requestedAt)}
+            own={ownContact}
+          />
+        )}
 
         {(purchase.request.occupation ||
           purchase.request.searchReason ||

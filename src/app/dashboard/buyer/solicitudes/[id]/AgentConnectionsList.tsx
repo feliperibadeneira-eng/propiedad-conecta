@@ -4,6 +4,7 @@ import { useState } from "react";
 import { ChevronDown, ImageOff, MessageCircle } from "lucide-react";
 import { markOutcomeAction } from "./actions";
 import { ConversationPanel } from "./ConversationPanel";
+import { ExternalContactBlock, type ExternalContactViewModel } from "./ExternalContactBlock";
 import { SharedPropertyViewer } from "./SharedPropertyViewer";
 import { Card } from "@/components/ui/Card";
 import { Badge } from "@/components/ui/Badge";
@@ -13,8 +14,6 @@ import { formatUSD, formatRelativeTime } from "@/lib/format";
 import { propertyPhotoUrl } from "@/lib/propertyPhotos";
 import type { BuyerSharedProperty } from "@/lib/services/buyerSharedProperties";
 import { PROPERTY_STATUS_LABELS, LEAD_PURCHASE_STATUS_LABELS, BUYER_OUTCOME_OPTIONS } from "@/lib/enums";
-import { buildWhatsAppLink } from "@/lib/whatsapp";
-import { BRAND_NAME } from "@/lib/brand";
 import { MODIFIABLE_BY_LEGACY_ACTIONS } from "@/lib/services/constants";
 import { chatClosedReason } from "@/lib/chatStatus";
 import type { LeadPurchaseStatus } from "@/generated/prisma/enums";
@@ -29,9 +28,8 @@ export type AgentConnectionViewModel = {
   statusTone: "accent" | "success" | "warning" | "neutral";
   agentName: string;
   agentCompany: string | null;
-  agentWhatsapp: string | null;
-  agentPhone: string | null;
-  agentEmail: string | null;
+  // Contacto externo del agente: solo con lo que el agente aprobó compartir.
+  externalContact: ExternalContactViewModel;
   unreadCount: number;
   lastActivityAt: Date;
   initialMessages: ConversationMessage[] | null;
@@ -103,26 +101,12 @@ export function AgentConnectionsList({
 
             {isOpen && (
               <div className="border-t border-border p-5">
-                <div className="flex flex-wrap gap-2 text-sm">
-                  <a
-                    href={buildWhatsAppLink(
-                      c.agentWhatsapp || c.agentPhone || "",
-                      `Hola ${c.agentName}, te contacto por ${BRAND_NAME}.`,
-                    )}
-                    target="_blank"
-                    className={buttonClasses("accent2", "sm")}
-                  >
-                    WhatsApp
-                  </a>
-                  <a href={`tel:${c.agentPhone}`} className={buttonClasses("secondary", "sm")}>
-                    Llamar
-                  </a>
-                  {c.agentEmail && (
-                    <a href={`mailto:${c.agentEmail}`} className={buttonClasses("secondary", "sm")}>
-                      Email
-                    </a>
-                  )}
-                </div>
+                <ExternalContactBlock
+                  requestId={requestId}
+                  leadPurchaseId={c.id}
+                  agentName={c.agentName}
+                  contact={c.externalContact}
+                />
 
                 {c.propertyShares.length > 0 && (
                   <div className="mt-4 border-t border-border pt-4">

@@ -3,8 +3,11 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import {
   BUYER_CONTACT_REVEAL_FROM,
+  CONTACT_REQUEST_RETRY_HOURS,
+  buyerAgentContactView,
   buyerContactMethods,
   buyerContactRevealRequired,
+  contactRequestRetryAt,
   withAgentContactGate,
 } from "./contactAccess";
 
@@ -116,4 +119,86 @@ test("sin correo, `contact.email` es null", () => {
     }),
   );
   assert.deepEqual(gated.contact, { visible: true, phone: PHONE, email: null });
+});
+
+// ---------- Contacto externo del agente visto por el comprador ----------
+
+const AGENT = { whatsapp: "0998887777", user: { phone: "0990000000", email: "agente@example.com" } };
+const NOW = new Date("2026-12-10T15:00:00.000Z");
+const hoursAgo = (h: number) => new Date(NOW.getTime() - h * 60 * 60 * 1000);
+
+function view(overrides: Partial<Parameters<typeof buyerAgentContactView>[0]> = {}) {
+  return buyerAgentContactView({
+    status: "PURCHASED",
+    agent: AGENT,
+    reveals: [],
+    latestRequest: null,
+    now: NOW,
+    ...overrides,
+  });
+}
+
+test("contacto externo: sin solicitud el comprador no recibe ningún dato del agente", () => {
+  const result = view();
+  assert.deepEqual(result, { state: "none", previouslyRejected: false });
+  const serialized = JSON.stringify(result);
+  for (const secret of [AGENT.whatsapp, AGENT.user.phone, AGENT.user.email]) {
+    assert.ok(!serialized.includes(secret), "no debe filtrar ningún dato del agente");
+  }
+});
+
+test("contacto externo: solicitud pendiente y solicitud cancelada", () => {
+  assert.deepEqual(view({ latestRequest: { id: "r1", status: "PENDING", decidedAt: null } }), {
+    state: "pending",
+    requestId: "r1",
+  });
+  // Cancelada = como si no hubiera pedido: puede volver a pedir ya.
+  assert.deepEqual(view({ latestRequest: { id: "r1", status: "CANCELLED", decidedAt: hoursAgo(1) } }), {
+    state: "none",
+    previouslyRejected: false,
+  });
+});
+
+test("contacto externo: tras un rechazo espera 24 h y luego puede volver a pedir", () => {
+  const waiting = view({ latestRequest: { id: "r1", status: "REJECTED", decidedAt: hoursAgo(2) } });
+  assert.equal(waiting.state, "waiting");
+  if (waiting.state === "waiting") {
+    assert.equal(waiting.retryAt.getTime(), contactRequestRetryAt(hoursAgo(2)).getTime());
+    assert.equal(waiting.retryAt.getTime() - hoursAgo(2).getTime(), CONTACT_REQUEST_RETRY_HOURS * 3_600_000);
+  }
+  assert.deepEqual(view({ latestRequest: { id: "r1", status: "REJECTED", decidedAt: hoursAgo(25) } }), {
+    state: "none",
+    previouslyRejected: true,
+  });
+  // En el límite exacto ya puede pedir.
+  assert.equal(
+    view({ latestRequest: { id: "r1", status: "REJECTED", decidedAt: hoursAgo(CONTACT_REQUEST_RETRY_HOURS) } }).state,
+    "none",
+  );
+});
+
+test("contacto externo: aprobado entrega SOLO los medios que el agente compartió", () => {
+  assert.deepEqual(view({ reveals: [{ method: "WHATSAPP" }] }), {
+    state: "approved",
+    whatsapp: AGENT.whatsapp,
+    phone: null,
+    email: null,
+  });
+  assert.deepEqual(view({ reveals: [{ method: "PHONE" }, { method: "EMAIL" }] }), {
+    state: "approved",
+    whatsapp: null,
+    phone: AGENT.user.phone,
+    email: AGENT.user.email,
+  });
+});
+
+test("contacto externo: un lead que ya no está activo no permite pedir", () => {
+  for (const status of ["REFUNDED", "RELEASED", "REFUND_REQUESTED", "CLOSED"] as const) {
+    assert.equal(view({ status }).state, "unavailable", status);
+  }
+  for (const status of ["PURCHASED", "CONTACTED", "RESPONDED", "APPOINTMENT_SCHEDULED"] as const) {
+    assert.equal(view({ status }).state, "none", status);
+  }
+  // Lo que ya compartió el agente no se retira aunque el lead termine.
+  assert.equal(view({ status: "REFUNDED", reveals: [{ method: "PHONE" }] }).state, "approved");
 });
