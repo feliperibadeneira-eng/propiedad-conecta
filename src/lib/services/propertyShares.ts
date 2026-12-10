@@ -17,7 +17,7 @@ export const SHARED_PROPERTY_SELECT = {
   ciudad: true,
   sector: true,
   images: {
-    where: { isPrimary: true },
+    where: { isPrimary: true, retiredAt: null },
     take: 1,
     select: { id: true },
   },

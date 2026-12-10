@@ -22,6 +22,7 @@ import {
   REFUND_REQUEST_STATUS_LABELS,
 } from "@/lib/enums";
 import { adminNavLinks } from "../../nav";
+import { SharedPhotosForCase } from "./SharedPhotosForCase";
 
 // Cada visita se registra en la auditoría: nunca debe servirse desde una caché.
 export const dynamic = "force-dynamic";
@@ -235,6 +236,7 @@ export default async function AdminRefundCasePage({
                                     </ul>
                                   </div>
                                 )}
+                                {m.sharedProperty.photos && <SharedPhotosForCase photos={m.sharedProperty.photos} />}
                               </>
                             )}
                             {m.sharedProperty?.source === "current" && (

@@ -6,7 +6,7 @@ import { setPropertyStatus } from "@/lib/services/properties";
 import {
   parsePropertyPhotos,
   addPropertyImages,
-  deletePropertyImage,
+  retirePropertyImage,
   setPrimaryPropertyImage,
   reorderPropertyImages,
 } from "@/lib/services/propertyImages";
@@ -60,7 +60,7 @@ export async function addPropertyPhotosAction(
 
 export async function deletePropertyPhotoAction(propertyId: string, imageId: string) {
   const user = await requireAgent();
-  await deletePropertyImage(user.agentProfileId!, propertyId, imageId);
+  await retirePropertyImage(user.agentProfileId!, propertyId, imageId);
   revalidatePath(`/dashboard/agent/propiedades/${propertyId}/editar`);
 }
 

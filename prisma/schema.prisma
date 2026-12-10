@@ -384,13 +384,18 @@ model Property {
 // en la capa de servicio (propertyImages.ts), igual que el resto de
 // estados mutuamente excluyentes de este proyecto (ver recomputeRequestStatus).
 model PropertyImage {
-  id         String   @id @default(uuid())
+  id         String    @id @default(uuid())
   propertyId String
   data       Bytes
   mimeType   String
-  isPrimary  Boolean  @default(false)
-  sortOrder  Int      @default(0)
-  createdAt  DateTime @default(now())
+  isPrimary  Boolean   @default(false)
+  sortOrder  Int       @default(0)
+  createdAt  DateTime  @default(now())
+  // Cuando el agente «elimina» una foto no se borra: se retira (retiredAt) y
+  // deja de verse para él y para el comprador, pero el archivo se conserva para
+  // que el administrador pueda ver lo que se compartió en un caso de devolución.
+  // Null = foto vigente. La aplicación nunca borra filas de esta tabla.
+  retiredAt  DateTime?
 
   property Property @relation(fields: [propertyId], references: [id], onDelete: Cascade)
 

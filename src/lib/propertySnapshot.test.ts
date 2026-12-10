@@ -38,7 +38,7 @@ const CAPTURED = new Date("2026-12-02T15:30:00Z");
 test("la copia guarda lo que el comprador ve y las características, y es un JSON simple", () => {
   const snap = buildPropertySnapshot(property(), CAPTURED);
   assert.deepEqual(snap, {
-    version: 1,
+    version: 2,
     capturedAt: "2026-12-02T15:30:00.000Z",
     propertyId: "11111111-1111-4111-8111-111111111111",
     title: "Departamento en La Carolina",
@@ -54,6 +54,7 @@ test("la copia guarda lo que el comprador ve y las características, y es un JSO
     bathrooms: 2,
     photoCount: 2,
     primaryPhotoId: "img-1",
+    photoIds: ["img-1", "img-2"],
   });
   // Lo que se guarda en la base debe sobrevivir a ir y volver como JSON.
   assert.deepEqual(JSON.parse(JSON.stringify(snap)), snap);
@@ -80,6 +81,7 @@ test("sin fotos: cero fotos y sin portada", () => {
   const snap = buildPropertySnapshot(property({ images: [] }), CAPTURED);
   assert.equal(snap.photoCount, 0);
   assert.equal(snap.primaryPhotoId, null);
+  assert.deepEqual(snap.photoIds, []);
 });
 
 test("lo guardado se lee de vuelta; lo que no tiene la forma esperada se descarta sin romper", () => {
@@ -89,7 +91,9 @@ test("lo guardado se lee de vuelta; lo que no tiene la forma esperada se descart
   assert.equal(parsePropertySnapshot(null), null);
   assert.equal(parsePropertySnapshot("texto"), null);
   assert.equal(parsePropertySnapshot({}), null);
-  assert.equal(parsePropertySnapshot({ ...snap, version: 2 }), null, "versión que este código no conoce");
+  assert.equal(parsePropertySnapshot({ ...snap, version: 3 }), null, "versión que este código no conoce");
+  const { photoIds: _sinLista, ...sinLista } = snap;
+  assert.equal(parsePropertySnapshot({ ...sinLista, version: 2 }), null, "la versión 2 exige la lista de fotos");
   assert.equal(parsePropertySnapshot({ ...snap, price: "caro" }), null);
   assert.equal(parsePropertySnapshot({ ...snap, status: "BORRADA" }), null);
   assert.equal(parsePropertySnapshot({ ...snap, capturedAt: "ayer" }), null);
@@ -139,11 +143,11 @@ test("ubicación, superficie y ambientes: cada campo cambiado aparece, y un valo
   assert.equal(changes.length, 5);
 });
 
-test("las fotos: se detecta que se borró una y que cambió la principal", () => {
+test("las fotos: se detecta que se retiró una y que cambió la principal", () => {
   const snap = buildPropertySnapshot(property(), CAPTURED);
 
-  const borrada = describePropertyChanges(snap, property({ images: [{ id: "img-1", isPrimary: true }] }));
-  assert.deepEqual(borrada, [{ label: "Fotos", before: "2", after: "1" }]);
+  const retirada = describePropertyChanges(snap, property({ images: [{ id: "img-1", isPrimary: true }] }));
+  assert.deepEqual(retirada, [{ label: "Fotos", before: "2", after: "1 (1 retirada)" }]);
 
   const otraPortada = describePropertyChanges(
     snap,
@@ -155,6 +159,56 @@ test("las fotos: se detecta que se borró una y que cambió la principal", () =>
     }),
   );
   assert.deepEqual(otraPortada, [{ label: "Foto principal", before: "la que se compartió", after: "otra distinta" }]);
+
+  // Mismas fotos en otro orden, con la misma portada: solo cambia el orden.
+  const otroOrden = describePropertyChanges(
+    snap,
+    property({
+      images: [
+        { id: "img-2", isPrimary: false },
+        { id: "img-1", isPrimary: true },
+      ],
+    }),
+  );
+  assert.deepEqual(otroOrden, [{ label: "Orden de las fotos", before: "el que se compartió", after: "otro distinto" }]);
+});
+
+test("reemplazar una foto (el total no cambia) y agregar fotos nuevas se detectan", () => {
+  const snap = buildPropertySnapshot(property(), CAPTURED);
+
+  const reemplazo = describePropertyChanges(
+    snap,
+    property({
+      images: [
+        { id: "img-1", isPrimary: true },
+        { id: "img-9", isPrimary: false },
+      ],
+    }),
+  );
+  assert.deepEqual(reemplazo, [{ label: "Fotos", before: "2", after: "2 (1 retirada, 1 nueva)" }]);
+
+  const agregada = describePropertyChanges(
+    snap,
+    property({
+      images: [
+        { id: "img-1", isPrimary: true },
+        { id: "img-2", isPrimary: false },
+        { id: "img-3", isPrimary: false },
+      ],
+    }),
+  );
+  assert.deepEqual(agregada, [{ label: "Fotos", before: "2", after: "3 (1 nueva)" }]);
+});
+
+test("las copias de la versión 1 (sin lista de fotos) siguen comparando por cantidad", () => {
+  const { photoIds: _sinLista, ...v1 } = buildPropertySnapshot(property(), CAPTURED);
+  const antigua = { ...v1, version: 1 as const };
+  assert.deepEqual(
+    describePropertyChanges(antigua, property({ images: [{ id: "img-1", isPrimary: true }] })),
+    [{ label: "Fotos", before: "2", after: "1" }],
+  );
+  assert.deepEqual(describePropertyChanges(antigua, property()), []);
+  assert.ok(parsePropertySnapshot(JSON.parse(JSON.stringify(antigua))), "una copia v1 guardada se sigue leyendo");
 });
 
 test("una propiedad que no tenía fotos y sigue sin ellas no genera aviso", () => {

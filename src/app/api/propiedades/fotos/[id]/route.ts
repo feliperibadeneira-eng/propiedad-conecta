@@ -1,12 +1,12 @@
 import { NextResponse } from "next/server";
 import { getCurrentUser } from "@/lib/auth";
-import { prisma } from "@/lib/db";
+import { getPropertyImageForViewer } from "@/lib/services/propertyImageAccess";
 import { secureFileResponse } from "@/lib/secureFileResponse";
 
-// Las fotos de una propiedad son privadas del agente dueño (todavía no
-// existe catálogo público ni de comprador) — solo ese agente puede verlas.
-// Este endpoint es el único lugar que lee los bytes; el check de
-// ownership corre acá, server-side, antes de devolverlos.
+// Las fotos de una propiedad son privadas: este endpoint es el único lugar que
+// lee los bytes, y quién puede verlas se decide en getPropertyImageForViewer
+// (agente dueño; administrador solo para casos de devolución), siempre en el
+// servidor y antes de devolver nada.
 export async function GET(
   _req: Request,
   { params }: { params: Promise<{ id: string }> },
@@ -17,21 +17,13 @@ export async function GET(
   }
 
   const { id } = await params;
-  const image = await prisma.propertyImage.findUnique({
-    where: { id },
-    select: {
-      data: true,
-      property: { select: { agentId: true } },
-    },
-  });
-
-  if (!image) {
-    return new NextResponse(null, { status: 404 });
+  const result = await getPropertyImageForViewer(
+    { id: user.id, role: user.role, agentProfileId: user.agentProfileId },
+    id,
+  );
+  if (!result.ok) {
+    return new NextResponse(null, { status: result.status });
   }
 
-  if (user.agentProfileId !== image.property.agentId) {
-    return new NextResponse(null, { status: 403 });
-  }
-
-  return secureFileResponse(new Uint8Array(image.data), `foto-${id}`);
+  return secureFileResponse(result.data, `foto-${id}`);
 }

@@ -131,6 +131,21 @@ export async function getRefundCaseForAdmin(params: {
       });
     }
 
+    // Fotos que aparecen en las copias de esta página: cuáles se conservan y
+    // cuándo se retiraron. Una sola consulta, sin leer los archivos.
+    const sharedPhotoIds = new Set<string>();
+    for (const m of page.messages) {
+      if (m.type !== "PROPERTY_SHARE") continue;
+      parsePropertySnapshot(m.propertySnapshot)?.photoIds?.forEach((id) => sharedPhotoIds.add(id));
+    }
+    const photoRows = sharedPhotoIds.size
+      ? await tx.propertyImage.findMany({
+          where: { id: { in: [...sharedPhotoIds] } },
+          select: { id: true, retiredAt: true },
+        })
+      : [];
+    const retiredAtByPhotoId = new Map(photoRows.map((r) => [r.id, r.retiredAt]));
+
     const statusHistory = await tx.leadStatusHistory.findMany({
       where: { leadPurchaseId: lead.id },
       orderBy: [{ createdAt: "asc" }, { id: "asc" }],
@@ -210,7 +225,7 @@ export async function getRefundCaseForAdmin(params: {
         buyer: lead.request.buyer.user,
       },
       hasConversation: conversation !== null,
-      messages: page.messages.map(toAdminMessage),
+      messages: page.messages.map((m) => toAdminMessage(m, retiredAtByPhotoId)),
       olderCursor: page.olderCursor,
       refundMarker: {
         // La marca se dibuja antes de este mensaje, si está en la página.
@@ -251,6 +266,20 @@ export type SharedPropertyView = {
   capturedAt: Date | null;
   changes: PropertyChange[];
   propertyGone: boolean;
+  // Fotos de lo que se compartió. Null en los mensajes anteriores a las copias.
+  photos: SharedPhotosView | null;
+};
+
+// Las fotos tal como estaban al compartir la propiedad.
+//  - `original`: lista ordenada, o null si la copia es anterior a la lista de
+//    fotos (solo se sabe cuántas había: `originalCount`).
+//  - `stored`: el archivo sigue guardado; `retiredAt`: el agente la quitó de la
+//    propiedad en esa fecha (se conserva para este caso).
+//  - `addedAfter`: fotos vigentes hoy que no estaban al compartir.
+export type SharedPhotosView = {
+  original: { id: string; stored: boolean; retiredAt: Date | null }[] | null;
+  originalCount: number;
+  addedAfter: string[];
 };
 
 // Una propiedad compartida que no tiene mensaje en el chat (ver arriba). `title`,
@@ -286,7 +315,7 @@ function toUnannouncedShare(row: {
 type MessageRow = Awaited<ReturnType<typeof readMessages>>["messages"][number];
 
 // Convierte una fila leída en lo que se entrega. Solo lee: no escribe nada.
-function toAdminMessage(row: MessageRow) {
+function toAdminMessage(row: MessageRow, retiredAtByPhotoId: Map<string, Date | null>) {
   const { propertySnapshot, ...m } = row;
   const live = m.propertyShare?.property ?? null;
   const snapshot = m.type === "PROPERTY_SHARE" ? parsePropertySnapshot(propertySnapshot) : null;
@@ -301,6 +330,7 @@ function toAdminMessage(row: MessageRow) {
       capturedAt: new Date(snapshot.capturedAt),
       changes: live ? describePropertyChanges(snapshot, live) : [],
       propertyGone: live === null,
+      photos: describeSharedPhotos(snapshot, live, retiredAtByPhotoId),
     };
   } else if (m.type === "PROPERTY_SHARE" && live) {
     sharedProperty = {
@@ -311,6 +341,7 @@ function toAdminMessage(row: MessageRow) {
       capturedAt: null,
       changes: [],
       propertyGone: false,
+      photos: null,
     };
   }
 
@@ -322,6 +353,25 @@ function toAdminMessage(row: MessageRow) {
     // son las diferencias concretas de `sharedProperty.changes`.
     propertyModifiedAfterShareAt:
       !snapshot && live && live.updatedAt.getTime() > m.createdAt.getTime() ? live.updatedAt : null,
+  };
+}
+
+function describeSharedPhotos(
+  snapshot: NonNullable<ReturnType<typeof parsePropertySnapshot>>,
+  live: { images: { id: string }[] } | null,
+  retiredAtByPhotoId: Map<string, Date | null>,
+): SharedPhotosView {
+  const ids = snapshot.photoIds ?? null;
+  return {
+    original: ids
+      ? ids.map((id) => ({
+          id,
+          stored: retiredAtByPhotoId.has(id),
+          retiredAt: retiredAtByPhotoId.get(id) ?? null,
+        }))
+      : null,
+    originalCount: snapshot.photoCount,
+    addedAfter: ids && live ? live.images.filter((i) => !ids.includes(i.id)).map((i) => i.id) : [],
   };
 }
 

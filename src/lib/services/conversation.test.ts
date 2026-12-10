@@ -12,6 +12,8 @@ import { hashPassword } from "../password";
 import { purchaseWithCredits } from "./purchase";
 import { createProperty } from "./properties";
 import { shareProperty, PropertyShareError } from "./propertyShares";
+import { addPropertyImages, retirePropertyImage } from "./propertyImages";
+import { parsePropertySnapshot } from "@/lib/propertySnapshot";
 import {
   getConversationForAgent,
   getConversationForBuyer,
@@ -496,6 +498,33 @@ test("sendPropertyShareMessage deja el registro de compartida, el mensaje y la c
   const stored = await prisma.conversationMessage.findUniqueOrThrow({ where: { id: message.id } });
   assert.ok(stored.propertySnapshot, "el mensaje guarda la copia de lo compartido");
   assert.equal((stored.propertySnapshot as { title?: string }).title, "Propiedad de prueba (conversación)");
+});
+
+test("la copia guarda la lista ordenada de fotos vigentes: sin las retiradas", async () => {
+  const { agentUser, agentProfile, purchase } = await makeLeadPurchase();
+  const property = await makeProperty(agentProfile.id);
+  const [a, b, c] = await addPropertyImages(agentProfile.id, property.id, [
+    { data: new Uint8Array([1]), mimeType: "image/png" },
+    { data: new Uint8Array([2]), mimeType: "image/png" },
+    { data: new Uint8Array([3]), mimeType: "image/png" },
+  ]);
+  await retirePropertyImage(agentProfile.id, property.id, b.id); // ya no es de la propiedad
+
+  const message = await sendPropertyShareMessage({
+    agentUserId: agentUser.id,
+    agentProfileId: agentProfile.id,
+    leadPurchaseId: purchase.id,
+    propertyId: property.id,
+  });
+
+  const stored = await prisma.conversationMessage.findUniqueOrThrow({ where: { id: message.id } });
+  const snap = parsePropertySnapshot(stored.propertySnapshot);
+  assert.equal(snap?.version, 2);
+  assert.deepEqual(snap?.photoIds, [a.id, c.id]);
+  assert.equal(snap?.photoCount, 2);
+  assert.equal(snap?.primaryPhotoId, a.id);
+  // Los bytes no se copian al mensaje: solo identificadores.
+  assert.ok(!JSON.stringify(stored.propertySnapshot).includes("data"));
 });
 
 test("si el mensaje no se puede guardar, la propiedad tampoco queda como compartida", async () => {

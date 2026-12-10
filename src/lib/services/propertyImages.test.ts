@@ -16,7 +16,7 @@ import {
   parsePropertyPhotos,
   listPropertyImages,
   addPropertyImages,
-  deletePropertyImage,
+  retirePropertyImage,
   setPrimaryPropertyImage,
   reorderPropertyImages,
 } from "./propertyImages";
@@ -92,16 +92,17 @@ test("listar imágenes solo funciona para la propiedad del agente dueño", async
   await assert.rejects(() => listPropertyImages(agentA.id, property.id));
 });
 
-test("otro agente no puede eliminar una imagen de una propiedad ajena", async () => {
+test("otro agente no puede retirar una imagen de una propiedad ajena", async () => {
   const { profile: agentA } = await makeAgent();
   const { profile: agentB } = await makeAgent();
   const property = await makeProperty(agentB.id);
   const [image] = await addPropertyImages(agentB.id, property.id, [fakePhoto()]);
 
-  await assert.rejects(() => deletePropertyImage(agentA.id, property.id, image.id));
+  await assert.rejects(() => retirePropertyImage(agentA.id, property.id, image.id));
 
   const stillThere = await prisma.propertyImage.findUnique({ where: { id: image.id } });
   assert.ok(stillThere);
+  assert.equal(stillThere.retiredAt, null, "tampoco queda marcada como retirada");
 });
 
 test("otro agente no puede cambiar la portada de una propiedad ajena", async () => {
@@ -150,7 +151,7 @@ test(`no se pueden tener más de ${MAX_IMAGES_PER_PROPERTY} imágenes por propie
   assert.equal(images.length, MAX_IMAGES_PER_PROPERTY);
 });
 
-test("eliminar una imagen la quita del listado", async () => {
+test("eliminar una imagen la quita del listado (queda retirada, no borrada)", async () => {
   const { profile } = await makeAgent();
   const property = await makeProperty(profile.id);
   const [first, second] = await addPropertyImages(profile.id, property.id, [
@@ -158,14 +159,14 @@ test("eliminar una imagen la quita del listado", async () => {
     fakePhoto(2),
   ]);
 
-  await deletePropertyImage(profile.id, property.id, second.id);
+  await retirePropertyImage(profile.id, property.id, second.id);
 
   const images = await listPropertyImages(profile.id, property.id);
   assert.equal(images.length, 1);
   assert.equal(images[0].id, first.id);
 });
 
-test("eliminar la portada promueve automáticamente la siguiente imagen", async () => {
+test("retirar la portada promueve automáticamente la siguiente imagen", async () => {
   const { profile } = await makeAgent();
   const property = await makeProperty(profile.id);
   const [first, second] = await addPropertyImages(profile.id, property.id, [
@@ -174,12 +175,64 @@ test("eliminar la portada promueve automáticamente la siguiente imagen", async 
   ]);
   assert.equal(first.isPrimary, true);
 
-  await deletePropertyImage(profile.id, property.id, first.id);
+  await retirePropertyImage(profile.id, property.id, first.id);
 
   const images = await listPropertyImages(profile.id, property.id);
   assert.equal(images.length, 1);
   assert.equal(images[0].id, second.id);
   assert.equal(images[0].isPrimary, true);
+});
+
+test("retirar una foto conserva el archivo y la fecha para la revisión del administrador", async () => {
+  const { profile } = await makeAgent();
+  const property = await makeProperty(profile.id);
+  const [first, second] = await addPropertyImages(profile.id, property.id, [fakePhoto(7), fakePhoto(8)]);
+
+  const before = Date.now();
+  await retirePropertyImage(profile.id, property.id, second.id);
+
+  const row = await prisma.propertyImage.findUnique({ where: { id: second.id } });
+  assert.ok(row, "la fila sigue existiendo");
+  assert.deepEqual([...row.data], [8, 8, 8], "los bytes originales siguen guardados");
+  assert.ok(row.retiredAt && row.retiredAt.getTime() >= before - 1000, "queda la fecha en que se retiró");
+  assert.equal(row.isPrimary, false);
+  // La otra foto no se toca.
+  const other = await prisma.propertyImage.findUnique({ where: { id: first.id } });
+  assert.equal(other?.retiredAt, null);
+});
+
+test("una foto retirada no se puede retirar, mover ni marcar como portada otra vez", async () => {
+  const { profile } = await makeAgent();
+  const property = await makeProperty(profile.id);
+  const [first, second] = await addPropertyImages(profile.id, property.id, [fakePhoto(1), fakePhoto(2)]);
+  await retirePropertyImage(profile.id, property.id, second.id);
+
+  await assert.rejects(() => retirePropertyImage(profile.id, property.id, second.id), /no encontrada/);
+  await assert.rejects(() => setPrimaryPropertyImage(profile.id, property.id, second.id), /no encontrada/);
+  // Con una sola foto vigente, moverla no hace nada y la retirada no cuenta como vecina.
+  await reorderPropertyImages(profile.id, property.id, first.id, "right");
+  const images = await listPropertyImages(profile.id, property.id);
+  assert.deepEqual(images.map((i) => i.id), [first.id]);
+});
+
+test("las fotos retiradas no cuentan para el límite de fotos por propiedad", async () => {
+  const { profile } = await makeAgent();
+  const property = await makeProperty(profile.id);
+  const added = await addPropertyImages(
+    profile.id,
+    property.id,
+    Array.from({ length: MAX_IMAGES_PER_PROPERTY }, (_, i) => fakePhoto(i + 1)),
+  );
+  await assert.rejects(() => addPropertyImages(profile.id, property.id, [fakePhoto(99)]));
+
+  await retirePropertyImage(profile.id, property.id, added[3].id);
+  await addPropertyImages(profile.id, property.id, [fakePhoto(99)]);
+
+  const images = await listPropertyImages(profile.id, property.id);
+  assert.equal(images.length, MAX_IMAGES_PER_PROPERTY);
+  assert.ok(!images.some((i) => i.id === added[3].id), "la retirada no vuelve a aparecer");
+  const retiredCount = await prisma.propertyImage.count({ where: { propertyId: property.id, retiredAt: { not: null } } });
+  assert.equal(retiredCount, 1, "la retirada sigue guardada");
 });
 
 test("la primera foto subida se marca portada automáticamente", async () => {

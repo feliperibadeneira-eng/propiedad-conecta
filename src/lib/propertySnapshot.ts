@@ -8,17 +8,21 @@
 //
 // Qué guarda: lo que el comprador ve en la tarjeta (título, precio, estado,
 // ubicación) y las características principales. No guarda la descripción (el
-// comprador no la ve) ni los bytes de las fotos: solo cuántas había y cuál era
-// la principal. Si el agente borra una foto, el archivo no se puede recuperar.
+// comprador no la ve) ni los bytes de las fotos: guarda la lista ordenada de
+// sus identificadores (versión 2) y cuál era la principal. Los archivos no se
+// copian: una foto «eliminada» por el agente se retira (PropertyImage.retiredAt)
+// pero se conserva, y con esa lista el administrador puede ver exactamente las
+// fotos que se compartieron. Las copias de versión 1 solo guardan cuántas había.
 import { z } from "zod";
 import type { Prisma } from "@/generated/prisma/client";
 import { formatUSD } from "@/lib/format";
 import { OPERATION_TYPE_LABELS, PROPERTY_STATUS_LABELS, PROPERTY_TYPE_LABELS } from "@/lib/enums";
 
-export const PROPERTY_SNAPSHOT_VERSION = 1;
+export const PROPERTY_SNAPSHOT_VERSION = 2;
 
 // Lo que hay que leer de la propiedad para copiarla o compararla. Las fotos
-// solo con id y si es la principal: nunca los datos de la imagen.
+// solo con id y si es la principal (nunca los datos de la imagen), y solo las
+// vigentes: las retiradas ya no forman parte de la propiedad.
 export const PROPERTY_SNAPSHOT_SELECT = {
   id: true,
   title: true,
@@ -33,30 +37,42 @@ export const PROPERTY_SNAPSHOT_SELECT = {
   bedrooms: true,
   bathrooms: true,
   updatedAt: true,
-  images: { select: { id: true, isPrimary: true }, orderBy: { sortOrder: "asc" } },
+  images: {
+    where: { retiredAt: null },
+    select: { id: true, isPrimary: true },
+    orderBy: { sortOrder: "asc" },
+  },
 } satisfies Prisma.PropertySelect;
 
 export type PropertyForSnapshot = Prisma.PropertyGetPayload<{ select: typeof PROPERTY_SNAPSHOT_SELECT }>;
 
-const snapshotSchema = z.object({
-  version: z.literal(PROPERTY_SNAPSHOT_VERSION),
-  capturedAt: z.string().datetime(),
-  propertyId: z.string(),
-  title: z.string(),
-  // Texto, no número: el precio es un decimal exacto y no debe pasar por coma flotante.
-  price: z.string().regex(/^-?\d+(\.\d+)?$/),
-  status: z.enum(["DISPONIBLE", "PAUSADA", "CERRADA"]),
-  operationType: z.enum(["COMPRAR", "ALQUILAR"]),
-  propertyType: z.enum(["DEPARTAMENTO", "CASA", "TERRENO", "OFICINA", "LOCAL_COMERCIAL", "BODEGA", "OTRO"]),
-  provincia: z.string(),
-  ciudad: z.string(),
-  sector: z.string().nullable(),
-  squareMeters: z.number().int(),
-  bedrooms: z.number().int().nullable(),
-  bathrooms: z.number().int().nullable(),
-  photoCount: z.number().int().min(0),
-  primaryPhotoId: z.string().nullable(),
-});
+const snapshotSchema = z
+  .object({
+    // 1 = copias anteriores (sin lista de fotos); 2 = con lista ordenada de fotos.
+    version: z.union([z.literal(1), z.literal(2)]),
+    capturedAt: z.string().datetime(),
+    propertyId: z.string(),
+    title: z.string(),
+    // Texto, no número: el precio es un decimal exacto y no debe pasar por coma flotante.
+    price: z.string().regex(/^-?\d+(\.\d+)?$/),
+    status: z.enum(["DISPONIBLE", "PAUSADA", "CERRADA"]),
+    operationType: z.enum(["COMPRAR", "ALQUILAR"]),
+    propertyType: z.enum(["DEPARTAMENTO", "CASA", "TERRENO", "OFICINA", "LOCAL_COMERCIAL", "BODEGA", "OTRO"]),
+    provincia: z.string(),
+    ciudad: z.string(),
+    sector: z.string().nullable(),
+    squareMeters: z.number().int(),
+    bedrooms: z.number().int().nullable(),
+    bathrooms: z.number().int().nullable(),
+    photoCount: z.number().int().min(0),
+    primaryPhotoId: z.string().nullable(),
+    // Identificadores de las fotos, en el orden en que se compartieron. Ausente
+    // solo en las copias de versión 1.
+    photoIds: z.array(z.string()).optional(),
+  })
+  .refine((s) => s.version === 1 || s.photoIds !== undefined, {
+    message: "la versión 2 siempre trae la lista de fotos",
+  });
 
 export type PropertySnapshot = z.infer<typeof snapshotSchema>;
 
@@ -79,6 +95,7 @@ export function buildPropertySnapshot(property: PropertyForSnapshot, capturedAt:
     bathrooms: property.bathrooms,
     photoCount: property.images.length,
     primaryPhotoId: primary?.id ?? null,
+    photoIds: property.images.map((i) => i.id),
   };
 }
 
@@ -139,7 +156,23 @@ export function describePropertyChanges(snapshot: PropertySnapshot, current: Pro
   if (snapshot.bathrooms !== current.bathrooms) add("Baños", dash(snapshot.bathrooms), dash(current.bathrooms));
 
   const currentPrimary = current.images.find((i) => i.isPrimary)?.id ?? null;
-  if (snapshot.photoCount !== current.images.length) {
+  if (snapshot.photoIds) {
+    // Con la lista de fotos se detecta también el reemplazo (se retira una y se
+    // sube otra: el total no cambia) y el cambio de orden.
+    const now = new Set(current.images.map((i) => i.id));
+    const then = new Set(snapshot.photoIds);
+    const removed = snapshot.photoIds.filter((id) => !now.has(id)).length;
+    const added = current.images.filter((i) => !then.has(i.id)).length;
+    if (removed > 0 || added > 0) {
+      const parts = [
+        removed > 0 ? `${removed} ${removed === 1 ? "retirada" : "retiradas"}` : null,
+        added > 0 ? `${added} ${added === 1 ? "nueva" : "nuevas"}` : null,
+      ].filter(Boolean);
+      add("Fotos", `${snapshot.photoIds.length}`, `${current.images.length} (${parts.join(", ")})`);
+    } else if (snapshot.photoIds.join() !== current.images.map((i) => i.id).join()) {
+      add("Orden de las fotos", "el que se compartió", "otro distinto");
+    }
+  } else if (snapshot.photoCount !== current.images.length) {
     add("Fotos", `${snapshot.photoCount}`, `${current.images.length}`);
   }
   if (snapshot.primaryPhotoId !== currentPrimary && snapshot.photoCount > 0 && current.images.length > 0) {
