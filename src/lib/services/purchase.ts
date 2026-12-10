@@ -1379,7 +1379,7 @@ export async function approveRefund(params: {
       select: { completedAt: true },
     });
     if (!audit?.completedAt) {
-      throw new PurchaseError("Tenés que completar la auditoría antes de aprobar esta solicitud.");
+      throw new PurchaseError("Tienes que completar la auditoría antes de aprobar esta solicitud.");
     }
 
     const rows = await tx.$queryRaw<
@@ -1489,7 +1489,7 @@ export async function rejectRefund(params: {
       select: { completedAt: true },
     });
     if (!audit?.completedAt) {
-      throw new PurchaseError("Tenés que completar la auditoría antes de rechazar esta solicitud.");
+      throw new PurchaseError("Tienes que completar la auditoría antes de rechazar esta solicitud.");
     }
 
     const rows = await tx.$queryRaw<
@@ -1619,7 +1619,7 @@ export async function completeRefundAudit(params: {
   }
   if (!isAuditComplete(audit)) {
     throw new PurchaseError(
-      "Tenés que marcar los 6 ítems del checklist antes de completar la auditoría.",
+      "Tienes que marcar los 6 ítems del checklist antes de completar la auditoría.",
     );
   }
 

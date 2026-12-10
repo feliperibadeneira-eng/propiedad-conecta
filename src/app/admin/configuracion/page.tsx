@@ -90,7 +90,7 @@ export default async function AdminSettingsPage() {
 
               <Field
                 label="QR de Deuna"
-                hint="Subí una imagen para reemplazar la actual. Si dejás esto vacío, se mantiene la que ya está configurada."
+                hint="Sube una imagen para reemplazar la actual. Si lo dejas vacío, se mantiene la que ya está configurada."
               >
                 {values.deunaQrImage && (
                   // eslint-disable-next-line @next/next/no-img-element -- data URI, no un asset estático

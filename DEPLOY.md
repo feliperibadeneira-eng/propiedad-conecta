@@ -576,6 +576,26 @@ rol `ADMIN`: eso no demuestra que puedas entrar con ella.
         aviso de que el lead ya no está activo.
   - [ ] Un lead que el agente libera también deja el chat cerrado.
 
+- [ ] Teléfonos bloqueados en el chat y en los textos de una propiedad, y español
+      neutro sin voseo (no lleva migración ni `deploy:authorize`). Con un agente y un
+      comprador de prueba que tengan una conversación:
+  - [ ] En el chat, escribir «Llámame al 099 123 4567» (el agente y el comprador): no
+        se envía y aparece «No puedes compartir un teléfono por el chat…».
+  - [ ] En el chat, «Mi presupuesto máximo es 1850000» y «Busco hasta $150.000, de 120
+        m2» sí se envían.
+  - [ ] Un correo o un enlace siguen bloqueados como antes.
+  - [ ] «Enviar» una propiedad con el comentario «llámame al 0998887766»: no se envía
+        y la propiedad no queda compartida.
+  - [ ] Crear o editar una propiedad con el título «Casa — llámame al 099 123 4567»: el
+        formulario marca el título con «El título no puede incluir teléfonos, correos
+        ni enlaces.» Lo mismo en «Sector» y en «Descripción».
+  - [ ] Un título normal como «Departamento 2 hab 85 m2 desde $120.000» se guarda.
+  - [ ] En el diálogo de devolución se lee «Selecciona un motivo» y «Cuéntanos qué
+        pasó»; en «Créditos» (con QR de Deuna configurado) «También puedes pagar con
+        Deuna».
+  - [ ] Las propiedades que ya tenían un teléfono en el título no cambian hasta que
+        se editen (el filtro actúa al guardar).
+
 - [ ] Nombre(s) y apellido(s) por separado, y el agente ve «Luis M...» hasta tener
       el contacto del comprador (lleva una migración: las columnas `firstNames` y
       `lastNames` de `User`, vacías y sin tocar ningún dato; hace falta

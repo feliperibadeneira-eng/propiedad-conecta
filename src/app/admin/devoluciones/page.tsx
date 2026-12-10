@@ -157,7 +157,7 @@ export default async function AdminRefundsPage() {
                       Auditoría obligatoria antes de decidir
                     </p>
                     <p className="mt-1 text-xs text-muted">
-                      Marcá cada punto tras revisarlo. Recién con los 6
+                      Marca cada punto tras revisarlo. Solo con los 6
                       marcados se habilita completar la auditoría y decidir.
                     </p>
                     <form
