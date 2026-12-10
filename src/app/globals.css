@@ -9,9 +9,11 @@
  * ícono). El resto de la escala (fondo, superficies, bordes, texto) usa una
  * base papel/crema cálida en vez de gris azulado. Bricolage Grotesque para
  * títulos (via la regla global h1-h4 más abajo) + Manrope para cuerpo/UI.
- * Esquinas a cero en toda la interfaz (ver `rounded-none` en los
- * componentes de src/components/ui/*) — geométrico y editorial en vez del
- * "rounded-xl genérico" por defecto.
+ * Esquinas apenas redondeadas, como las teclas de un MacBook: `rounded-control`
+ * (6 px) en botones, campos, etiquetas y avisos; `rounded-card` (7 px) en
+ * tarjetas, ventanas, fotos y bloques con borde. Los dos valores viven en el
+ * bloque @theme de más abajo: se cambian ahí y se aplican en toda la interfaz.
+ * No usar `rounded-xl` y compañía: la forma es siempre una de esas dos.
  */
 :root {
   --background: #fbf9f4;
@@ -40,6 +42,9 @@
 }
 
 @theme inline {
+  --radius-control: 6px;
+  --radius-card: 7px;
+
   --font-sans: var(--font-manrope), ui-sans-serif, system-ui, -apple-system,
     "Segoe UI", Roboto, sans-serif;
   --font-display: var(--font-bricolage), var(--font-manrope), ui-sans-serif,

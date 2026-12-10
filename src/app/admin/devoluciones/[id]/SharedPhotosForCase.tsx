@@ -14,7 +14,7 @@ function Thumb({ id, caption }: { id: string; caption?: string }) {
         href={propertyPhotoUrl(id)}
         target="_blank"
         rel="noopener noreferrer"
-        className="block h-20 w-20 overflow-hidden border border-border bg-surface"
+        className="block h-20 w-20 overflow-hidden rounded-card border border-border bg-surface"
         aria-label="Abrir la foto completa en otra pestaña"
       >
         {/* Foto privada servida por nuestra ruta protegida: next/image no aplica. */}
@@ -52,7 +52,7 @@ export function SharedPhotosForCase({ photos }: { photos: SharedPhotosView }) {
                 />
               ) : (
                 <figure key={p.id} className="w-20">
-                  <div className="flex h-20 w-20 items-center justify-center border border-border bg-surface">
+                  <div className="flex h-20 w-20 items-center justify-center rounded-card border border-border bg-surface">
                     <ImageOff size={18} className="text-muted-2" aria-hidden="true" />
                   </div>
                   <figcaption className="mt-0.5 text-[11px] font-medium text-warning">Ya no se conserva</figcaption>

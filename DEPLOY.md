@@ -509,6 +509,18 @@ rol `ADMIN`: eso no demuestra que puedas entrar con ella.
   - [ ] Un mensaje del comprador no cambia el estado del lead.
   - [ ] En el expediente del administrador, la línea de tiempo muestra «El lead
         pasó a "Contactada"» junto al primer mensaje del agente.
+- [ ] Esquinas apenas redondeadas (solo cambia el aspecto: no lleva migración ni
+      cambia ninguna regla). Botones, campos, etiquetas y avisos: 6 px; tarjetas,
+      ventanas, fotos y bloques con borde: 7 px. Recorrer, con un agente y un
+      comprador de prueba:
+  - [ ] Ingreso, marketplace, «Mis leads» y la ficha del lead: tarjetas, campos y
+        botones redondeados de forma pareja, sin esquinas rectas sueltas.
+  - [ ] Una ventana (por ejemplo «Solicitar devolución»): redondeada, y su
+        contenido no se sale por las esquinas.
+  - [ ] Fotos de una propiedad (lista, detalle y visor del comprador): sin
+        esquinas que sobresalgan del marco.
+  - [ ] Burbujas del chat, etiquetas de estado y avisos de error: redondeados.
+  - [ ] Nada de lo anterior cambió de tamaño ni de lugar.
 
 ## Qué queda pendiente después de esto
 

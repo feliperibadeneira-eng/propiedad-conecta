@@ -3,7 +3,7 @@ type Size = "sm" | "md" | "lg";
 // `m-auto` es necesario: el preflight de Tailwind pone margin: 0 a todo y eso
 // anula el centrado que el navegador da por defecto a un <dialog> modal.
 const base =
-  "m-auto w-full rounded-none border border-border p-0 backdrop:bg-black/40";
+  "m-auto w-full rounded-card border border-border p-0 backdrop:bg-black/40";
 
 const sizes: Record<Size, string> = {
   sm: "max-w-sm",

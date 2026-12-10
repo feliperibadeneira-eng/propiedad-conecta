@@ -189,7 +189,7 @@ export default async function BuyerRequestDetailPage({
           />
         )}
 
-        <details className="mt-8 border border-border bg-surface shadow-sm">
+        <details className="mt-8 rounded-card border border-border bg-surface shadow-sm">
           <summary className="cursor-pointer select-none p-6 font-semibold">
             Ajustes de la solicitud
           </summary>

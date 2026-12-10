@@ -78,7 +78,7 @@ export function SharedPropertyViewer({
               <div className="space-y-4 p-4">
                 {photos.length > 0 ? (
                   <div className="space-y-2">
-                    <div className="relative flex h-64 items-center justify-center overflow-hidden bg-surface-hover sm:h-80">
+                    <div className="relative flex h-64 items-center justify-center overflow-hidden rounded-card bg-surface-hover sm:h-80">
                       {/* Foto privada servida por nuestra ruta protegida: next/image no aplica. */}
                       {/* eslint-disable-next-line @next/next/no-img-element */}
                       <img
@@ -105,7 +105,7 @@ export function SharedPropertyViewer({
                           >
                             <ChevronRight size={18} />
                           </button>
-                          <span className="absolute bottom-2 right-2 bg-black/55 px-2 py-0.5 text-xs text-white">
+                          <span className="absolute bottom-2 right-2 rounded-control bg-black/55 px-2 py-0.5 text-xs text-white">
                             {index + 1}/{photos.length}
                           </span>
                         </>
@@ -132,7 +132,7 @@ export function SharedPropertyViewer({
                     )}
                   </div>
                 ) : (
-                  <div className="flex h-32 flex-col items-center justify-center gap-1 bg-surface-hover text-muted-2">
+                  <div className="flex h-32 flex-col items-center justify-center gap-1 rounded-card bg-surface-hover text-muted-2">
                     <ImageOff size={22} aria-hidden="true" />
                     <p className="text-sm">No hay fotos para mostrar.</p>
                   </div>

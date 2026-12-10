@@ -92,7 +92,7 @@ export function EvidenceUploader({
           accept={acceptAttribute(EVIDENCE_TYPES)}
           disabled={sending}
           onChange={(e) => add(e.target.files)}
-          className="block w-full text-sm text-muted file:mr-3 file:rounded-none file:border-0 file:bg-surface-hover file:px-3.5 file:py-2 file:text-sm file:font-medium file:text-foreground"
+          className="block w-full text-sm text-muted file:mr-3 file:rounded-control file:border-0 file:bg-surface-hover file:px-3.5 file:py-2 file:text-sm file:font-medium file:text-foreground"
         />
       </label>
       <p className="mt-1 text-xs text-muted-2">

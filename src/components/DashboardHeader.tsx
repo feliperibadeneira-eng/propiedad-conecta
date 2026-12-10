@@ -138,7 +138,7 @@ export function DashboardHeader({
         <div className="flex shrink-0 items-center gap-3 text-sm text-muted">
           {!!unreadCount && (
             <span
-              className="flex items-center gap-1.5 bg-accent/10 px-2.5 py-1 text-accent"
+              className="flex items-center gap-1.5 rounded-control bg-accent/10 px-2.5 py-1 text-accent"
               aria-label={`${unreadCount} mensaje${unreadCount === 1 ? "" : "s"} sin leer`}
             >
               <MessageCircle size={14} /> {unreadCount}

@@ -26,7 +26,7 @@ export default async function AdminUsersPage({
       <main className="mx-auto w-full max-w-6xl flex-1 px-4 py-8">
         <h1 className="text-2xl font-bold tracking-tight">Usuarios</h1>
         {error === "admin" && (
-          <p role="alert" className="mt-3 bg-danger-bg px-4 py-3 text-sm text-danger">
+          <p role="alert" className="mt-3 rounded-control bg-danger-bg px-4 py-3 text-sm text-danger">
             No se desactivó la cuenta. Para desactivar a un administrador, debe hacerlo
             otro administrador real y activo.
           </p>

@@ -8,7 +8,7 @@ export function PhotoContactNotice() {
   return (
     <p
       role="note"
-      className="flex items-start gap-2 border border-warning/30 bg-warning-bg px-3 py-2 text-xs text-warning"
+      className="flex items-start gap-2 rounded-control border border-warning/30 bg-warning-bg px-3 py-2 text-xs text-warning"
     >
       <TriangleAlert size={14} className="mt-0.5 shrink-0" aria-hidden="true" />
       <span>{PHOTO_CONTACT_NOTICE}</span>
