@@ -13,7 +13,8 @@ import { Card } from "@/components/ui/Card";
 import { Badge } from "@/components/ui/Badge";
 import { buttonClasses } from "@/components/ui/Button";
 import { inputBase } from "@/components/ui/Field";
-import { formatUSD, formatDate } from "@/lib/format";
+import { formatUSD, formatDate, formatDateTime } from "@/lib/format";
+import { buyerAgentContactView, type BuyerAgentContactView } from "@/lib/services/contactAccess";
 import {
   PROPERTY_TYPE_LABELS,
   OPERATION_TYPE_LABELS,
@@ -27,9 +28,22 @@ import {
 } from "./actions";
 import { OCCUPYING_STATUSES } from "@/lib/services/constants";
 import { AgentConnectionsList, type AgentConnectionViewModel } from "./AgentConnectionsList";
+import type { ExternalContactViewModel } from "./ExternalContactBlock";
 import type { LeadPurchaseStatus } from "@/generated/prisma/enums";
 
 export const dynamic = "force-dynamic";
+
+// Las fechas no cruzan al componente de cliente: se entrega ya formateada.
+function externalContactForClient(view: BuyerAgentContactView): ExternalContactViewModel {
+  switch (view.state) {
+    case "pending":
+      return { state: "pending", contactReleaseRequestId: view.requestId };
+    case "waiting":
+      return { state: "waiting", retryAtLabel: formatDateTime(view.retryAt) };
+    default:
+      return view;
+  }
+}
 
 // Rediseño "Mis solicitudes" — tono semántico por estado de la conexión con
 // el agente, en vez del neutral plano de antes. Mismos 10 valores de
@@ -113,9 +127,16 @@ export default async function BuyerRequestDetailPage({
       statusTone: LEAD_PURCHASE_STATUS_TONE[p.status],
       agentName: p.agent.user.name,
       agentCompany: p.agent.company,
-      agentWhatsapp: p.agent.whatsapp,
-      agentPhone: p.agent.user.phone,
-      agentEmail: p.agent.user.email,
+      // El contacto del agente solo sale por buyerAgentContactView: nunca se lee
+      // `p.agent.user.phone` & co. aquí (lo vigila contactoExternoComprador.test.ts).
+      externalContact: externalContactForClient(
+        buyerAgentContactView({
+          status: p.status,
+          agent: p.agent,
+          reveals: p.contactReveals,
+          latestRequest: p.contactReleaseRequests[0] ?? null,
+        }),
+      ),
       unreadCount,
       lastActivityAt,
       initialMessages: messages,

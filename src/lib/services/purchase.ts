@@ -13,8 +13,10 @@ import { logAudit } from "@/lib/services/audit";
 import { getUnlockCost } from "@/lib/services/credits";
 import {
   BUYER_CONTACT_NOTICE_VERSION,
+  CONTACT_REQUEST_RETRY_HOURS,
   buyerContactMethods,
   buyerContactRevealRequired,
+  contactRequestRetryAt,
 } from "@/lib/services/contactAccess";
 import {
   recomputeRequestStatus,
@@ -178,7 +180,7 @@ export async function revealOwnContact(params: {
   noticeVersion: string;
 }) {
   if (params.methods.length === 0) {
-    throw new PurchaseError("Elegí al menos un método para revelar.");
+    throw new PurchaseError("Elige al menos un medio para compartir.");
   }
   return prisma.$transaction(async (tx) => {
     const lp = await lockLeadPurchaseForAgent(tx, params.leadPurchaseId, params.agentProfileId);
@@ -196,10 +198,10 @@ export async function revealOwnContact(params: {
     });
     for (const method of params.methods) {
       if (method === "PHONE" && !agentUser.phone) {
-        throw new PurchaseError("No tenés un teléfono registrado para revelar.");
+        throw new PurchaseError("No tienes un teléfono registrado para compartir.");
       }
       if (method === "WHATSAPP" && !agentProfile.whatsapp) {
-        throw new PurchaseError("No tenés un WhatsApp registrado para revelar.");
+        throw new PurchaseError("No tienes un WhatsApp registrado para compartir.");
       }
     }
 
@@ -307,14 +309,32 @@ export async function revealBuyerContact(params: {
 // texto de aviso aprobado) — no revela nada todavía, solo crea la
 // solicitud pendiente. Máximo una PENDING por lead, garantizado por el
 // índice único parcial además de este lock.
+//
+// Es la ÚNICA vía por la que el comprador llega al teléfono/WhatsApp/correo del
+// agente (ver buyerAgentContactView en contactAccess.ts). Por eso:
+//  - el lead debe seguir activo (no vale en «Devuelto», «Liberado», ni con una
+//    devolución pendiente: ahí el agente no podría aprobar);
+//  - no se vuelve a pedir si el agente ya compartió su contacto;
+//  - tras un rechazo hay que esperar CONTACT_REQUEST_RETRY_HOURS horas.
 export async function requestContactRelease(params: {
   buyerProfileId: string;
   buyerUserId: string;
   leadPurchaseId: string;
   noticeVersion: string;
 }) {
-  return prisma.$transaction(async (tx) => {
-    await lockLeadPurchaseForBuyer(tx, params.leadPurchaseId, params.buyerProfileId);
+  const request = await prisma.$transaction(async (tx) => {
+    const lp = await lockLeadPurchaseForBuyer(tx, params.leadPurchaseId, params.buyerProfileId);
+    if (!MODIFIABLE_BY_LEGACY_ACTIONS.includes(lp.status)) {
+      throw new PurchaseError("No puedes pedir el contacto en el estado actual de este lead.");
+    }
+
+    const alreadyShared = await tx.contactRevealEvent.findFirst({
+      where: { leadPurchaseId: params.leadPurchaseId, direction: "AGENT_TO_BUYER" },
+      select: { id: true },
+    });
+    if (alreadyShared) {
+      throw new PurchaseError("Este agente ya compartió su contacto contigo.");
+    }
 
     const existingPending = await tx.contactReleaseRequest.findFirst({
       where: { leadPurchaseId: params.leadPurchaseId, status: "PENDING" },
@@ -324,8 +344,20 @@ export async function requestContactRelease(params: {
       throw new PurchaseError("Ya hay una solicitud de contacto pendiente para este lead.");
     }
 
+    const lastRejected = await tx.contactReleaseRequest.findFirst({
+      where: { leadPurchaseId: params.leadPurchaseId, status: "REJECTED" },
+      orderBy: { decidedAt: "desc" },
+      select: { decidedAt: true },
+    });
+    if (lastRejected?.decidedAt && contactRequestRetryAt(lastRejected.decidedAt).getTime() > Date.now()) {
+      throw new PurchaseError(
+        `El agente no aceptó compartir su contacto. Podrás volver a pedirlo pasadas ${CONTACT_REQUEST_RETRY_HOURS} horas.`,
+      );
+    }
+
+    let created;
     try {
-      return await tx.contactReleaseRequest.create({
+      created = await tx.contactReleaseRequest.create({
         data: {
           leadPurchaseId: params.leadPurchaseId,
           requestedByUserId: params.buyerUserId,
@@ -338,7 +370,44 @@ export async function requestContactRelease(params: {
       }
       throw e;
     }
+    await logAudit(
+      {
+        userId: params.buyerUserId,
+        action: "CONTACT_RELEASE_REQUESTED",
+        entityType: "ContactReleaseRequest",
+        entityId: created.id,
+        metadata: { leadPurchaseId: params.leadPurchaseId },
+      },
+      tx,
+    );
+    return created;
   });
+
+  // Aviso guardado para el agente (fuera de la transacción: notify usa su propia
+  // conexión). Hoy ninguna pantalla lista notificaciones; sirve de base para el
+  // correo y la campanita. El agente se entera por «Mis leads».
+  const lp = await prisma.leadPurchase.findUnique({
+    where: { id: params.leadPurchaseId },
+    select: {
+      agent: { select: { userId: true } },
+      request: {
+        select: {
+          contactName: true,
+          buyer: { select: { user: { select: { firstNames: true, lastNames: true } } } },
+        },
+      },
+    },
+  });
+  if (lp) {
+    await notify(
+      lp.agent.userId,
+      "contact_release_requested",
+      "Un comprador pidió tu contacto externo",
+      `${buyerNameForAgent(lp.request)} quiere hablar contigo fuera de la plataforma. Apruébalo o recházalo en «Mis leads».`,
+      { leadPurchaseId: params.leadPurchaseId, contactReleaseRequestId: request.id },
+    );
+  }
+  return request;
 }
 
 // Camino B, paso 2a: el agente aprueba — elige cuáles de sus PROPIOS
@@ -353,9 +422,9 @@ export async function approveContactReleaseRequest(params: {
   approvalNoticeVersion: string;
 }) {
   if (params.methods.length === 0) {
-    throw new PurchaseError("Elegí al menos un método propio para revelar.");
+    throw new PurchaseError("Elige al menos un medio tuyo para compartir.");
   }
-  await prisma.$transaction(async (tx) => {
+  const outcome = await prisma.$transaction(async (tx) => {
     const request = await tx.contactReleaseRequest.findUnique({
       where: { id: params.contactReleaseRequestId },
       select: { id: true, leadPurchaseId: true, requestedByUserId: true },
@@ -365,6 +434,9 @@ export async function approveContactReleaseRequest(params: {
     const lp = await lockLeadPurchaseForAgent(tx, request.leadPurchaseId, params.agentProfileId);
     if (lp.status === "REFUND_REQUESTED") {
       throw new PurchaseError("No se puede aprobar mientras hay una devolución pendiente.");
+    }
+    if (!MODIFIABLE_BY_LEGACY_ACTIONS.includes(lp.status)) {
+      throw new PurchaseError("No se puede aprobar en el estado actual de este lead.");
     }
 
     const agentUser = await tx.user.findUniqueOrThrow({
@@ -377,10 +449,10 @@ export async function approveContactReleaseRequest(params: {
     });
     for (const method of params.methods) {
       if (method === "PHONE" && !agentUser.phone) {
-        throw new PurchaseError("No tenés un teléfono registrado para revelar.");
+        throw new PurchaseError("No tienes un teléfono registrado para compartir.");
       }
       if (method === "WHATSAPP" && !agentProfile.whatsapp) {
-        throw new PurchaseError("No tenés un WhatsApp registrado para revelar.");
+        throw new PurchaseError("No tienes un WhatsApp registrado para compartir.");
       }
     }
 
@@ -449,11 +521,25 @@ export async function approveContactReleaseRequest(params: {
         action: "CONTACT_RELEASE_APPROVED",
         entityType: "ContactReleaseRequest",
         entityId: request.id,
-        metadata: { leadPurchaseId: request.leadPurchaseId },
+        metadata: { leadPurchaseId: request.leadPurchaseId, methods: params.methods },
       },
       tx,
     );
+    return { leadPurchaseId: request.leadPurchaseId, buyerUserId: request.requestedByUserId };
   });
+
+  // Aviso guardado para el comprador (fuera de la transacción).
+  const agent = await prisma.user.findUnique({
+    where: { id: params.agentUserId },
+    select: { name: true },
+  });
+  await notify(
+    outcome.buyerUserId,
+    "contact_release_approved",
+    "El agente compartió su contacto",
+    `${agent?.name ?? "El agente"} aceptó tu solicitud. Ya puedes contactarlo por los medios que compartió.`,
+    { leadPurchaseId: outcome.leadPurchaseId },
+  );
 }
 
 export async function rejectContactReleaseRequest(params: {
@@ -461,10 +547,10 @@ export async function rejectContactReleaseRequest(params: {
   agentUserId: string;
   contactReleaseRequestId: string;
 }) {
-  return prisma.$transaction(async (tx) => {
+  const outcome = await prisma.$transaction(async (tx) => {
     const request = await tx.contactReleaseRequest.findUnique({
       where: { id: params.contactReleaseRequestId },
-      select: { leadPurchaseId: true },
+      select: { leadPurchaseId: true, requestedByUserId: true },
     });
     if (!request) throw new PurchaseError("Solicitud no encontrada.");
     await lockLeadPurchaseForAgent(tx, request.leadPurchaseId, params.agentProfileId);
@@ -474,7 +560,26 @@ export async function rejectContactReleaseRequest(params: {
       data: { status: "REJECTED", decidedByUserId: params.agentUserId, decidedAt: new Date() },
     });
     if (cas.count === 0) throw new PurchaseError("Esta solicitud ya fue procesada.");
+    await logAudit(
+      {
+        userId: params.agentUserId,
+        action: "CONTACT_RELEASE_REJECTED",
+        entityType: "ContactReleaseRequest",
+        entityId: params.contactReleaseRequestId,
+        metadata: { leadPurchaseId: request.leadPurchaseId },
+      },
+      tx,
+    );
+    return { leadPurchaseId: request.leadPurchaseId, buyerUserId: request.requestedByUserId };
   });
+
+  await notify(
+    outcome.buyerUserId,
+    "contact_release_rejected",
+    "El agente no compartió su contacto",
+    `Por ahora el agente prefirió seguir por el chat. Podrás volver a pedirlo pasadas ${CONTACT_REQUEST_RETRY_HOURS} horas.`,
+    { leadPurchaseId: outcome.leadPurchaseId },
+  );
 }
 
 export async function cancelContactReleaseRequest(params: {

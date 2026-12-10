@@ -91,3 +91,76 @@ export function withAgentContactGate<T extends GateInput>(purchase: T): WithAgen
       };
   return { ...rest, request: shownRequest, contact } as unknown as WithAgentContactGate<T>;
 }
+
+// ---------------------------------------------------------------------------
+// Contacto externo del agente hacia el comprador (Camino B de purchase.ts).
+//
+// El comprador NO ve el teléfono, el WhatsApp ni el correo del agente por el
+// solo hecho de que el agente compró el lead. Debe pedirlo («Solicitar contacto
+// externo») y el agente decidir. Esta función es el único lugar que decide qué
+// datos del agente llegan a la pantalla del comprador: solo salen los medios que
+// el agente aprobó (ContactRevealEvent AGENT_TO_BUYER). Las páginas del comprador
+// no pueden leer `agent.user.phone` & co. directamente (lo vigila un test).
+// ---------------------------------------------------------------------------
+
+// Tras un rechazo, el comprador puede volver a pedir pasado este plazo.
+export const CONTACT_REQUEST_RETRY_HOURS = 24;
+
+// Versiones de los avisos que se aceptan; se guardan con cada solicitud/aprobación.
+export const CONTACT_REQUEST_NOTICE_VERSION = "solicitar-contacto-v1";
+export const CONTACT_APPROVAL_NOTICE_VERSION = "aprobar-contacto-v1";
+
+// Medios propios del agente que puede compartir.
+export const AGENT_SHAREABLE_METHODS = ["PHONE", "WHATSAPP", "EMAIL"] as const satisfies readonly ContactMethod[];
+export type AgentShareableMethod = (typeof AGENT_SHAREABLE_METHODS)[number];
+
+export function contactRequestRetryAt(rejectedAt: Date): Date {
+  return new Date(rejectedAt.getTime() + CONTACT_REQUEST_RETRY_HOURS * 60 * 60 * 1000);
+}
+
+export type BuyerAgentContactView =
+  // Puede pedir el contacto. `previouslyRejected`: la última solicitud fue rechazada.
+  | { state: "none"; previouslyRejected: boolean }
+  // Ya pidió; el agente todavía no responde.
+  | { state: "pending"; requestId: string }
+  // El agente rechazó hace poco: podrá volver a pedir desde `retryAt`.
+  | { state: "waiting"; retryAt: Date }
+  // El agente aprobó. Solo vienen los medios que compartió (el resto es null).
+  | { state: "approved"; whatsapp: string | null; phone: string | null; email: string | null }
+  // El lead ya no está activo: no se puede pedir.
+  | { state: "unavailable" };
+
+type AgentContactSource = {
+  whatsapp: string | null;
+  user: { phone: string | null; email: string };
+};
+
+export function buyerAgentContactView(params: {
+  status: LeadPurchaseStatus;
+  agent: AgentContactSource;
+  // Eventos AGENT_TO_BUYER de esta compra.
+  reveals: { method: ContactMethod }[];
+  // La solicitud más reciente de esta compra (si hay).
+  latestRequest: { id: string; status: string; decidedAt: Date | null } | null;
+  now?: Date;
+}): BuyerAgentContactView {
+  const now = params.now ?? new Date();
+  const shared = new Set(params.reveals.map((r) => r.method));
+  if (shared.size > 0) {
+    return {
+      state: "approved",
+      whatsapp: shared.has("WHATSAPP") ? params.agent.whatsapp : null,
+      phone: shared.has("PHONE") ? params.agent.user.phone : null,
+      email: shared.has("EMAIL") ? params.agent.user.email : null,
+    };
+  }
+  if (!MODIFIABLE_BY_LEGACY_ACTIONS.includes(params.status)) return { state: "unavailable" };
+  const latest = params.latestRequest;
+  if (latest?.status === "PENDING") return { state: "pending", requestId: latest.id };
+  if (latest?.status === "REJECTED") {
+    const retryAt = latest.decidedAt ? contactRequestRetryAt(latest.decidedAt) : null;
+    if (retryAt && retryAt.getTime() > now.getTime()) return { state: "waiting", retryAt };
+    return { state: "none", previouslyRejected: true };
+  }
+  return { state: "none", previouslyRejected: false };
+}
