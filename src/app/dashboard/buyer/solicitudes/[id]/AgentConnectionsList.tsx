@@ -16,6 +16,7 @@ import { PROPERTY_STATUS_LABELS, LEAD_PURCHASE_STATUS_LABELS, BUYER_OUTCOME_OPTI
 import { buildWhatsAppLink } from "@/lib/whatsapp";
 import { BRAND_NAME } from "@/lib/brand";
 import { MODIFIABLE_BY_LEGACY_ACTIONS } from "@/lib/services/constants";
+import { chatClosedReason } from "@/lib/chatStatus";
 import type { LeadPurchaseStatus } from "@/generated/prisma/enums";
 import type { listConversationMessagesAction } from "./actions";
 
@@ -175,6 +176,7 @@ export function AgentConnectionsList({
                   leadPurchaseId={c.id}
                   currentUserId={currentUserId}
                   initialMessages={c.initialMessages}
+                  chatClosed={chatClosedReason(c.status)}
                   sharedProperties={c.propertyShares}
                 />
 

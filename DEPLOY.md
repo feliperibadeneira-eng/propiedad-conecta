@@ -537,6 +537,22 @@ rol `ADMIN`: eso no demuestra que puedas entrar con ella.
   - [ ] Al terminar de cargar, la página real reemplaza los bloques grises sin
         que nada salte de lugar.
 
+- [ ] Chat cerrado mientras hay una devolución solicitada (no lleva migración).
+      Con un agente y un comprador de prueba que tengan una conversación:
+  - [ ] Antes de pedir la devolución, los dos pueden escribir con normalidad.
+  - [ ] El agente pide una devolución (cualquier categoría): en su ficha del lead,
+        la caja de escritura se reemplaza por un aviso, y los botones «Enviar» de
+        «Tus propiedades» pasan a «No disponible» (las ya compartidas siguen como
+        «Compartida»). Los mensajes anteriores se siguen leyendo.
+  - [ ] El comprador, con su pantalla de la solicitud ya abierta, ve el mismo aviso
+        en pocos segundos, sin recargar, y no puede escribir.
+  - [ ] El administrador sigue viendo toda la conversación en el caso.
+  - [ ] El administrador rechaza la devolución: el chat se vuelve a abrir para los
+        dos y se puede escribir otra vez.
+  - [ ] El administrador aprueba otra devolución: el chat queda cerrado, con el
+        aviso de que el lead ya no está activo.
+  - [ ] Un lead que el agente libera también deja el chat cerrado.
+
 ## Qué queda pendiente después de esto
 
 - **Pagos**: siguen siendo 100% manuales (revisión humana de comprobantes).
