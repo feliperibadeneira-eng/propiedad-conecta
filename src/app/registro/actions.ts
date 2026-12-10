@@ -11,8 +11,8 @@ export async function registerBuyerAction(
   formData: FormData,
 ): Promise<BuyerRegisterState> {
   const parsed = buyerRegisterSchema.safeParse({
-    firstName: formData.get("firstName"),
-    lastName: formData.get("lastName"),
+    firstNames: formData.get("firstNames"),
+    lastNames: formData.get("lastNames"),
     email: formData.get("email"),
     password: formData.get("password"),
     phone: formData.get("phone"),

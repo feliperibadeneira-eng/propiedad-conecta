@@ -15,7 +15,8 @@ export function ProfileForm({
   defaults,
 }: {
   defaults: {
-    name: string;
+    firstNames: string;
+    lastNames: string;
     phone: string;
     whatsapp: string;
     company: string;
@@ -47,8 +48,11 @@ export function ProfileForm({
       className="space-y-5"
     >
       <Card className="grid gap-4 p-6 sm:grid-cols-2">
-        <Field label="Nombre">
-          <input name="name" defaultValue={defaults.name} required className={inputBase} />
+        <Field label="Nombre(s)">
+          <input name="firstNames" defaultValue={defaults.firstNames} required className={inputBase} />
+        </Field>
+        <Field label="Apellido(s)">
+          <input name="lastNames" defaultValue={defaults.lastNames} required className={inputBase} />
         </Field>
         <Field label="Teléfono">
           <input name="phone" defaultValue={defaults.phone} required className={inputBase} />

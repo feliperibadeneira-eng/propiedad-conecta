@@ -43,7 +43,6 @@ export async function createRequestAction(
       propertyAgeYears: raw.propertyAgeYears || undefined,
       otherFeature: raw.otherFeature,
     },
-    contactName: raw.contactName,
     contactPhone: raw.contactPhone,
     contactEmail: raw.contactEmail,
     contactPreference: raw.contactPreference,

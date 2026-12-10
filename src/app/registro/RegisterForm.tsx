@@ -21,11 +21,11 @@ export function RegisterForm() {
       className="mt-6 space-y-4"
     >
       <div className="grid gap-4 sm:grid-cols-2">
-        <Field label="Nombre">
-          <input name="firstName" required className={inputBase} />
+        <Field label="Nombre(s)">
+          <input name="firstNames" required autoComplete="given-name" className={inputBase} />
         </Field>
-        <Field label="Apellido">
-          <input name="lastName" required className={inputBase} />
+        <Field label="Apellido(s)" hint="Los agentes solo verán la inicial hasta que compartas tu contacto">
+          <input name="lastNames" required autoComplete="family-name" className={inputBase} />
         </Field>
       </div>
       <div className="grid gap-4 sm:grid-cols-2">

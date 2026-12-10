@@ -1,6 +1,7 @@
 import { prisma } from "@/lib/db";
 import type { AgentProfileInput } from "@/lib/validators/profile";
 import { OCCUPYING_STATUSES } from "@/lib/services/constants";
+import { joinFullName } from "@/lib/personName";
 
 export async function updateAgentProfile(
   userId: string,
@@ -10,7 +11,12 @@ export async function updateAgentProfile(
   await prisma.$transaction([
     prisma.user.update({
       where: { id: userId },
-      data: { name: input.name, phone: input.phone },
+      data: {
+        name: joinFullName(input.firstNames, input.lastNames),
+        firstNames: input.firstNames,
+        lastNames: input.lastNames,
+        phone: input.phone,
+      },
     }),
     prisma.agentProfile.update({
       where: { id: agentProfileId },

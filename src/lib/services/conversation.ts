@@ -8,6 +8,8 @@ import {
   sendPropertyShareMessageSchema,
 } from "@/lib/validators/conversation";
 import { detectPossibleContactInfo, type ContactDetectionType } from "@/lib/contactDetection";
+import { buyerContactVisibleToAgent } from "@/lib/services/contactAccess";
+import { maskedPersonName } from "@/lib/personName";
 
 export class ConversationError extends Error {}
 
@@ -160,13 +162,41 @@ async function listMessagesPage(
   return { messages, nextCursor };
 }
 
+// El nombre que el agente lee sobre los mensajes del comprador: protegido
+// («Luis M...») hasta que el comprador le revela su contacto, igual que en «Mis
+// leads» (ver contactAccess.ts). Se hace aquí, en el servidor, para que el
+// apellido no llegue al navegador del agente. Solo consulta si hay algún mensaje
+// del comprador en lo que se va a entregar.
+async function maskBuyerNameForAgent<M extends { sender: { name: string; role: string } }>(
+  leadPurchaseId: string,
+  messages: M[],
+): Promise<M[]> {
+  if (!messages.some((m) => m.sender.role === "BUYER")) return messages;
+  const lead = await prisma.leadPurchase.findUnique({
+    where: { id: leadPurchaseId },
+    select: {
+      purchasedAt: true,
+      contactReveals: { where: { direction: "BUYER_TO_AGENT" }, select: { direction: true }, take: 1 },
+      request: { select: { buyer: { select: { user: { select: { firstNames: true, lastNames: true } } } } } },
+    },
+  });
+  if (!lead || buyerContactVisibleToAgent(lead.purchasedAt, lead.contactReveals)) return messages;
+  const { firstNames, lastNames } = lead.request.buyer.user;
+  return messages.map((m) =>
+    m.sender.role === "BUYER"
+      ? { ...m, sender: { ...m.sender, name: maskedPersonName({ fullName: m.sender.name, firstNames, lastNames }) } }
+      : m,
+  );
+}
+
 export async function listMessagesForAgent(
   agentProfileId: string,
   leadPurchaseId: string,
   options: { cursor?: MessageCursor; limit?: number } = {},
 ) {
   const conversation = await getConversationForAgent(agentProfileId, leadPurchaseId);
-  return listMessagesPage(conversation.id, options);
+  const page = await listMessagesPage(conversation.id, options);
+  return { ...page, messages: await maskBuyerNameForAgent(leadPurchaseId, page.messages) };
 }
 
 // Lo que el comprador lee en el chat de una propiedad compartida es el título de
@@ -257,7 +287,7 @@ export async function pollMessagesForAgent(
     listMessagesAfter(conversation.id, after),
     markConversationRead(conversation.id, agentUserId),
   ]);
-  return { messages, markedReadCount };
+  return { messages: await maskBuyerNameForAgent(leadPurchaseId, messages), markedReadCount };
 }
 
 export async function pollMessagesForBuyer(

@@ -32,6 +32,7 @@ import {
   REACTIVATION_ELIGIBLE_STATUSES,
 } from "@/lib/services/constants";
 import { refundBlock, refundBlockMessage } from "@/lib/refundEligibility";
+import { maskedPersonName } from "@/lib/personName";
 import {
   getReactivationHours,
   getRefundEligibleHours,
@@ -39,6 +40,19 @@ import {
 } from "@/lib/settings";
 
 export class PurchaseError extends Error {}
+
+// El nombre del comprador tal como lo ve el agente que acaba de comprar su lead:
+// nombres e inicial del apellido, porque todavía no tiene su contacto.
+function buyerNameForAgent(request: {
+  contactName: string;
+  buyer: { user: { firstNames: string | null; lastNames: string | null } };
+}): string {
+  return maskedPersonName({
+    fullName: request.contactName,
+    firstNames: request.buyer.user.firstNames,
+    lastNames: request.buyer.user.lastNames,
+  });
+}
 
 // ---------- Protección de contacto (ventana tras la compra) ----------
 //
@@ -687,7 +701,7 @@ export async function confirmPaymentById(paymentId: string) {
       full.agent.userId,
       "lead_purchased_agent",
       "Compraste un lead",
-      `Ya tienes los datos de contacto de ${full.request.buyer.user.name}.`,
+      `Compraste el lead de ${buyerNameForAgent(full.request)}. Ya puedes escribirle por el chat.`,
     );
     await logEvent("lead_purchased", {
       requestId: full.requestId,
@@ -854,7 +868,7 @@ export async function purchaseWithCredits(params: {
     full.agent.userId,
     "lead_purchased_agent",
     "Compraste un lead",
-    `Ya tienes los datos de contacto de ${full.request.buyer.user.name}.`,
+    `Compraste el lead de ${buyerNameForAgent(full.request)}. Ya puedes escribirle por el chat.`,
   );
   await logEvent("lead_purchased", {
     requestId: full.requestId,
