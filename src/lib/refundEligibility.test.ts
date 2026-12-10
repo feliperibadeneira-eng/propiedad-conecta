@@ -61,7 +61,7 @@ test("cada bloqueo dice la causa que corresponde", () => {
   assert.equal(refundBlock("PLATFORM_ERROR", { ...base, externalContactRevealedAt: hoursAgo(1) }, 48, NOW), null);
 
   assert.deepEqual(refundBlock("NO_RESPONSE", { ...base, status: "PURCHASED", contactedAt: null }, 48, NOW), {
-    code: "NOT_MARKED_CONTACTED",
+    code: "NOT_CONTACTED_YET",
   });
   assert.deepEqual(refundBlock("NO_RESPONSE", { ...base, status: "RESPONDED" }, 48, NOW), { code: "BUYER_CONFIRMED" });
   assert.deepEqual(refundBlock("NO_RESPONSE", { ...base, status: "APPOINTMENT_SCHEDULED" }, 48, NOW), {
@@ -92,7 +92,7 @@ test("el mensaje explica la causa y, si solo falta tiempo, desde cuándo se podr
   assert.match(text, /Todavía no pasaron las 48 horas/);
   assert.ok(text.includes(formatDateTime(refundWaitEndsAt(contactedAt, 48))), "incluye la fecha y hora desde la que se podrá");
 
-  assert.match(refundBlockMessage({ code: "NOT_MARKED_CONTACTED" }, "NO_RESPONSE"), /Primero marca «Contacté al lead»/);
+  assert.match(refundBlockMessage({ code: "NOT_CONTACTED_YET" }, "NO_RESPONSE"), /Primero escríbele al comprador por el chat/);
   assert.match(refundBlockMessage({ code: "BUYER_CONFIRMED" }, "NO_RESPONSE"), /Respondió/);
   assert.match(
     refundBlockMessage({ code: "STATUS_NOT_CONTACTED", status: "APPOINTMENT_SCHEDULED" }, "NO_RESPONSE"),
@@ -108,7 +108,7 @@ test("el mensaje explica la causa y, si solo falta tiempo, desde cuándo se podr
 test("los mensajes no dejan resto del voseo ni mezclan causas", () => {
   const all = [
     refundBlockMessage({ code: "OWN_CONTACT_SHARED" }, "NO_RESPONSE"),
-    refundBlockMessage({ code: "NOT_MARKED_CONTACTED" }, "NO_RESPONSE"),
+    refundBlockMessage({ code: "NOT_CONTACTED_YET" }, "NO_RESPONSE"),
     refundBlockMessage({ code: "BUYER_CONFIRMED" }, "NO_RESPONSE"),
     refundBlockMessage({ code: "NO_CONTACT_DATE" }, "NO_RESPONSE"),
     refundBlockMessage({ code: "WAIT", eligibleAt: NOW, hours: 48 }, "NO_RESPONSE"),

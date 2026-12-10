@@ -20,7 +20,7 @@ import {
 import { agentToBuyerMessage } from "@/lib/whatsapp";
 import { OCCUPYING_STATUSES, MODIFIABLE_BY_LEGACY_ACTIONS } from "@/lib/services/constants";
 import { AGENT_NAV_LINKS } from "../../nav";
-import { markContactedAction, markAppointmentAction } from "./actions";
+import { markAppointmentAction } from "./actions";
 import { ReleaseLeadDialog } from "./ReleaseLeadDialog";
 import { RequestRefundDialog } from "./RequestRefundDialog";
 import { RevealContactDialog } from "./RevealContactDialog";
@@ -197,13 +197,6 @@ export default async function PurchasedLeadsPage({
                       </>
                     ) : (
                       p.contact.canReveal && <RevealContactDialog leadPurchaseId={p.id} />
-                    )}
-                    {p.status === "PURCHASED" && (
-                      <form action={markContactedAction.bind(null, p.id)}>
-                        <button type="submit" className={buttonClasses("secondary", "sm")}>
-                          Contacté al lead
-                        </button>
-                      </form>
                     )}
                     {(p.status === "PURCHASED" || p.status === "CONTACTED" || p.status === "RESPONDED") && (
                       <form action={markAppointmentAction.bind(null, p.id)}>

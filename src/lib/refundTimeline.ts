@@ -21,7 +21,8 @@ export type CaseTimelineInput = {
   // Las compras anteriores a «Ver contacto» mostraban el contacto desde la compra
   // y no dejan registro de cuándo lo usó el agente.
   contactVisibleFromPurchase: boolean;
-  // Cuando el agente pulsó «Contacté al lead» (marca declarada por él).
+  // Cuando el lead pasó a «Contactada»: con su primer mensaje (en compras antiguas,
+  // cuando el agente pulsó el botón «Contacté al lead», que ya no existe).
   contactedAt: Date | null;
   refundRequestedAt: Date;
   refundCategory: RefundRequestCategory;
@@ -92,7 +93,7 @@ export function buildCaseTimeline(input: CaseTimelineInput): CaseTimeline {
     { at: input.purchasedAt, key: "purchased", label: "Compra del lead" },
   ];
   if (input.contactedAt) {
-    events.push({ at: input.contactedAt, key: "contacted-mark", label: "El agente marcó «Contacté al lead»" });
+    events.push({ at: input.contactedAt, key: "contacted-mark", label: "El lead pasó a «Contactada»" });
   }
   if (agent.first) {
     events.push({ at: agent.first, key: "agent-first-message", label: "Primer mensaje del agente en el chat" });

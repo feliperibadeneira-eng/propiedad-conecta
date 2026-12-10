@@ -14,7 +14,6 @@ import {
   computeContactProtectionDeadline,
   isContactAccessible,
   releaseLead,
-  markAgentContacted,
   markAppointmentScheduled,
   markBuyerOutcome,
   reactivateLeadPurchase,
@@ -1299,10 +1298,10 @@ async function refundErrorMessage(
   assert.fail("debía rechazarse");
 }
 
-test("requestRefund: el error explica la causa — falta marcar «Contacté al lead»", async () => {
+test("requestRefund: el error explica la causa — el agente todavía no le escribió al comprador", async () => {
   const c = await setupPurchasedLead(); // PURCHASED, nunca contactado
   const text = await refundErrorMessage(c, "NO_RESPONSE");
-  assert.match(text, /Primero marca «Contacté al lead»/);
+  assert.match(text, /Primero escríbele al comprador por el chat/);
 });
 
 test("requestRefund: el error dice desde cuándo se podrá pedir cuando solo falta tiempo", async () => {
@@ -1874,38 +1873,6 @@ test("releaseLead falla mientras hay una devolución pendiente", async () => {
   });
   await assert.rejects(
     releaseLead(agent.profile.id, purchase.id, "Otro"),
-    PurchaseError,
-  );
-});
-
-test("markAgentContacted falla sobre un lead ya REFUNDED (guarda nueva, antes no existía)", async () => {
-  const { agent, purchase } = await setupPurchasedLead();
-  await markContactedLongAgo(purchase.id);
-  const admin = await prisma.user.create({
-    data: {
-      email: `test-admin-${RUN_ID}-${createdUserIds.length}@test.local`,
-      passwordHash: await hashPassword("test12345"),
-      name: "Admin de prueba",
-      role: "ADMIN",
-    },
-  });
-  createdUserIds.push(admin.id);
-  const request = await requestRefund({
-    agentProfileId: agent.profile.id,
-    agentUserId: agent.user.id,
-    leadPurchaseId: purchase.id,
-    category: "NO_RESPONSE",
-    reason: "No respondió",
-  });
-  await completeAuditFor(request.id, admin.id);
-  await approveRefund({
-    adminUserId: admin.id,
-    refundRequestId: request.id,
-    decisionReason: "Verificado",
-  });
-
-  await assert.rejects(
-    markAgentContacted(agent.profile.id, purchase.id),
     PurchaseError,
   );
 });
