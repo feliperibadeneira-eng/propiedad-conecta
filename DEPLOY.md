@@ -670,6 +670,20 @@ rol `ADMIN`: eso no demuestra que puedas entrar con ella.
         trae «¿Ya tienes cuenta? Ingresa». Con sesión de agente, lleva al marketplace, y
         abrir `/agente/registro` redirige al marketplace.
 
+- [ ] Saludo sugerido en el chat y respuesta de administración en las devoluciones (solo
+      cambia la interfaz: no lleva migración ni `deploy:authorize`):
+  - [ ] Como agente, abrir un lead sin mensajes: la barra del chat trae un saludo con tu
+        nombre, lo que busca el comprador y la zona. No se envía solo.
+  - [ ] Borrar el saludo y recargar la página: no vuelve a aparecer en ese lead. Si en lugar
+        de borrarlo se envía, tampoco vuelve.
+  - [ ] Escribir un mensaje de dos líneas con Shift+Enter y enviarlo con Enter: llega con las
+        dos líneas y la caja vuelve a su tamaño normal.
+  - [ ] Con la devolución de un lead ya decidida (aprobada o rechazada), la ficha del lead
+        muestra «Devoluciones de este lead» con la respuesta de administración, y la
+        tarjeta de «Mis leads» la muestra cuando fue rechazada.
+  - [ ] Como administrador, en «Devoluciones», los formularios de decisión avisan que el
+        agente verá el motivo.
+
 - [ ] Páginas de error en español (solo cambia la interfaz: no lleva migración ni
       `deploy:authorize`):
   - [ ] Abrir una dirección que no existe, por ejemplo `/esta-pagina-no-existe`: sale

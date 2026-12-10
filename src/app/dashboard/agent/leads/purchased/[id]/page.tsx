@@ -34,6 +34,8 @@ import { ChatPanel } from "./ChatPanel";
 import { chatClosedReason } from "@/lib/chatStatus";
 import { listEvidenceForAgent, occupiesQuota } from "@/lib/services/evidence";
 import { isEvidenceStorageAvailable } from "@/lib/storage";
+import { buildAgentGreeting } from "@/lib/chatSuggestion";
+import { RefundDecisionNote } from "@/components/RefundDecisionNote";
 import { EvidenceList } from "@/components/EvidenceList";
 import { EvidenceUploader } from "@/components/EvidenceUploader";
 import { REFUND_PHOTO_CONTACT_RULE } from "@/lib/photoContactNotice";
@@ -87,6 +89,18 @@ export default async function PurchasedLeadDetailPage({
   // Con el chat cerrado (devolución pendiente, lead devuelto o liberado) tampoco
   // se pueden enviar propiedades: «Enviar» deja un mensaje en el chat.
   const chatClosed = chatClosedReason(purchase.status);
+  // Con la conversación vacía y abierta, la barra trae un saludo que el agente puede
+  // enviar, cambiar o borrar.
+  const suggestedMessage =
+    initialMessages !== null && initialMessages.length === 0 && !chatClosed
+      ? buildAgentGreeting({
+          agentFullName: user.name,
+          operationType: purchase.request.operationType,
+          propertyType: purchase.request.propertyType,
+          sector: purchase.request.sector,
+          ciudad: purchase.request.ciudad,
+        })
+      : null;
   // Ver comentario equivalente en ../page.tsx: releaseLead ya no acepta
   // REFUND_REQUESTED, así que el botón se gatea con
   // MODIFIABLE_BY_LEGACY_ACTIONS, no con OCCUPYING_STATUSES.
@@ -207,6 +221,7 @@ export default async function PurchasedLeadDetailPage({
           currentUserId={user.id}
           initialMessages={initialMessages}
           chatClosed={chatClosed}
+          suggestedMessage={suggestedMessage}
         />
 
         <Card className="mt-6 p-6">
@@ -301,7 +316,7 @@ export default async function PurchasedLeadDetailPage({
 
         {refundRequests.length > 0 && (
           <Card className="mt-6 p-6">
-            <h2 className="font-semibold">Evidencias de devolución</h2>
+            <h2 className="font-semibold">Devoluciones de este lead</h2>
             {refundRequests.map((r) => {
               const stored = r.evidenceFiles.filter((f) => occupiesQuota(f));
               return (
@@ -310,6 +325,11 @@ export default async function PurchasedLeadDetailPage({
                     {REFUND_CATEGORY_LABELS[r.category]} · {formatDate(r.requestedAt)} ·{" "}
                     {REFUND_REQUEST_STATUS_LABELS[r.status]}
                   </p>
+                  <RefundDecisionNote
+                    status={r.status}
+                    decidedAt={r.decidedAt}
+                    decisionReason={r.decisionReason}
+                  />
                   <EvidenceList files={r.evidenceFiles} />
                   {r.status === "PENDING" &&
                     (canUpload ? (
