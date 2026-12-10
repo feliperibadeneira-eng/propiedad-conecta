@@ -138,7 +138,7 @@ export default async function AdminRefundsPage() {
                         Etapa 2 (PRs #29/#30), cuando approveRefund/rejectRefund
                         todavía no exigían auditoría. */}
                     {r.audit?.completedAt && (
-                      <div className="border border-border p-3 text-xs">
+                      <div className="rounded-card border border-border p-3 text-xs">
                         <p className="text-muted-2">
                           Auditoría completada el {formatDate(r.audit.completedAt)}
                           {r.audit.completedBy ? ` por ${r.audit.completedBy.name}` : ""}
@@ -152,7 +152,7 @@ export default async function AdminRefundsPage() {
                 )}
 
                 {r.status === "PENDING" && !auditCompleted && (
-                  <div className="mt-4 border border-border p-4">
+                  <div className="mt-4 rounded-card border border-border p-4">
                     <p className="text-sm font-semibold">
                       Auditoría obligatoria antes de decidir
                     </p>

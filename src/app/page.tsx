@@ -223,7 +223,7 @@ export default function HomePage() {
         <section className="py-20">
           <div className="mx-auto grid w-full max-w-6xl gap-8 px-4 sm:grid-cols-2">
             <div className="flex gap-4">
-              <div className="flex h-12 w-12 shrink-0 items-center justify-center bg-background-alt text-accent">
+              <div className="flex h-12 w-12 shrink-0 items-center justify-center rounded-control bg-background-alt text-accent">
                 <ShieldCheck size={22} />
               </div>
               <div>
@@ -235,7 +235,7 @@ export default function HomePage() {
               </div>
             </div>
             <div className="flex gap-4">
-              <div className="flex h-12 w-12 shrink-0 items-center justify-center bg-background-alt text-accent">
+              <div className="flex h-12 w-12 shrink-0 items-center justify-center rounded-control bg-background-alt text-accent">
                 <Lock size={22} />
               </div>
               <div>

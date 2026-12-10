@@ -212,7 +212,7 @@ export default async function PurchasedLeadsPage({
                       Ver conversación
                       {!!unreadByLeadPurchase.get(p.id) && (
                         <span
-                          className="ml-1 flex items-center gap-1 bg-accent/10 px-1.5 text-accent"
+                          className="ml-1 flex items-center gap-1 rounded-control bg-accent/10 px-1.5 text-accent"
                           aria-label={`${unreadByLeadPurchase.get(p.id)} mensajes sin leer`}
                         >
                           <MessageCircle size={12} /> {unreadByLeadPurchase.get(p.id)}

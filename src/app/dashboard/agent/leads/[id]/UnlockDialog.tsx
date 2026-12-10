@@ -42,7 +42,7 @@ export function UnlockDialog({
             los datos de contacto del interesado, y el interesado recibirá
             tus datos de contacto.
           </p>
-          <div className="mt-4 flex items-center justify-between bg-surface-hover px-4 py-3">
+          <div className="mt-4 flex items-center justify-between rounded-control bg-surface-hover px-4 py-3">
             <span className="text-sm text-muted">Créditos disponibles</span>
             <span className="text-lg font-bold">{creditsBalance}</span>
           </div>

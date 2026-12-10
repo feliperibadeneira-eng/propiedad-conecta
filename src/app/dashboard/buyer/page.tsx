@@ -64,7 +64,7 @@ export default async function BuyerDashboardPage() {
                   <div className="flex items-center gap-3">
                     {!!r.unreadCount && (
                       <span
-                        className="flex items-center gap-1 bg-accent/10 px-2 py-1 text-xs font-medium text-accent"
+                        className="flex items-center gap-1 rounded-control bg-accent/10 px-2 py-1 text-xs font-medium text-accent"
                         aria-label={`${r.unreadCount} mensaje${r.unreadCount === 1 ? "" : "s"} sin leer`}
                       >
                         <MessageCircle size={12} /> {r.unreadCount}

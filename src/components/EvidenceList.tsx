@@ -36,7 +36,7 @@ export function EvidenceList({
   return (
     <ul className="mt-2 space-y-2">
       {files.map((file) => (
-        <li key={file.id} className="border border-border p-3 text-sm">
+        <li key={file.id} className="rounded-card border border-border p-3 text-sm">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <span className="min-w-0 break-all font-medium">{file.originalName}</span>
             {file.status === "AVAILABLE" && (

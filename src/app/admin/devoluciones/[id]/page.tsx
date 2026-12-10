@@ -282,7 +282,7 @@ export default async function AdminRefundCasePage({
             </p>
             <ul className="mt-3 space-y-2 text-sm">
               {data.sharesWithoutMessage.map((s) => (
-                <li key={s.id} className="border border-border p-3">
+                <li key={s.id} className="rounded-card border border-border p-3">
                   <p className="font-medium">
                     {s.propertyGone
                       ? "La propiedad ya no existe."

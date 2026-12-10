@@ -86,7 +86,7 @@ export function AgentConnectionsList({
               <div className="flex items-center gap-2">
                 {!!c.unreadCount && (
                   <span
-                    className="flex items-center gap-1 bg-accent/10 px-1.5 py-0.5 text-xs text-accent"
+                    className="flex items-center gap-1 rounded-control bg-accent/10 px-1.5 py-0.5 text-xs text-accent"
                     aria-label={`${c.unreadCount} mensajes sin leer`}
                   >
                     <MessageCircle size={12} /> {c.unreadCount}
@@ -128,13 +128,13 @@ export function AgentConnectionsList({
                     <p className="text-sm font-medium">Propiedades que te compartió</p>
                     <div className="mt-2 grid gap-3 sm:grid-cols-2">
                       {c.propertyShares.map((share) => (
-                        <div key={share.shareId} className="border border-border">
+                        <div key={share.shareId} className="rounded-card border border-border">
                           {share.property ? (
                             <SharedPropertyViewer
                               share={share}
                               className="flex w-full gap-3 p-3 text-left hover:bg-surface-hover"
                             >
-                              <span className="flex h-16 w-16 shrink-0 items-center justify-center overflow-hidden bg-surface-hover">
+                              <span className="flex h-16 w-16 shrink-0 items-center justify-center overflow-hidden rounded-control bg-surface-hover">
                                 {share.property.photoIds[0] ? (
                                   // eslint-disable-next-line @next/next/no-img-element
                                   <img
