@@ -96,7 +96,20 @@ export async function getRefundCaseForAdmin(params: {
                 provincia: true,
                 ciudad: true,
                 sector: true,
-                buyer: { select: { user: { select: { id: true, name: true } } } },
+                buyerId: true,
+                // Lo que escribió al publicar la solicitud (puede diferir de su cuenta).
+                contactName: true,
+                contactPhone: true,
+                contactEmail: true,
+                contactPreference: true,
+                createdAt: true,
+                buyer: {
+                  select: {
+                    user: {
+                      select: { id: true, name: true, email: true, phone: true, active: true, createdAt: true },
+                    },
+                  },
+                },
               },
             },
             agent: { select: { user: { select: { id: true, name: true } } } },
@@ -111,6 +124,16 @@ export async function getRefundCaseForAdmin(params: {
       where: { leadPurchaseId: lead.id },
       select: { id: true },
     });
+
+    // Cuánto historial tiene este comprador en la plataforma: ayuda a ver si el caso
+    // es aislado o un patrón. Solo cuentas, sin leer nada más.
+    const buyerId = lead.request.buyerId;
+    const [buyerRequests, buyerLeadsSold, buyerRefunds, buyerRefundsApproved] = await Promise.all([
+      tx.propertyRequest.count({ where: { buyerId } }),
+      tx.leadPurchase.count({ where: { request: { buyerId } } }),
+      tx.refundRequest.count({ where: { leadPurchase: { request: { buyerId } } } }),
+      tx.refundRequest.count({ where: { status: "APPROVED", leadPurchase: { request: { buyerId } } } }),
+    ]);
 
     let page: Awaited<ReturnType<typeof readMessages>> = { messages: [], olderCursor: null };
     if (conversation) page = await readMessages(tx, conversation.id, cursor, limit);
@@ -268,7 +291,23 @@ export async function getRefundCaseForAdmin(params: {
           sector: lead.request.sector,
         },
         agent: lead.agent.user,
-        buyer: lead.request.buyer.user,
+        buyer: {
+          ...lead.request.buyer.user,
+          // Lo que el comprador escribió en esta solicitud.
+          requestContact: {
+            name: lead.request.contactName,
+            phone: lead.request.contactPhone,
+            email: lead.request.contactEmail,
+            preference: lead.request.contactPreference,
+            publishedAt: lead.request.createdAt,
+          },
+          history: {
+            requests: buyerRequests,
+            leadsSold: buyerLeadsSold,
+            refunds: buyerRefunds,
+            refundsApproved: buyerRefundsApproved,
+          },
+        },
       },
       hasConversation: conversation !== null,
       timeline,

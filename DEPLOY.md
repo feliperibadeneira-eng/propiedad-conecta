@@ -596,6 +596,26 @@ rol `ADMIN`: eso no demuestra que puedas entrar con ella.
   - [ ] Las propiedades que ya tenían un teléfono en el título no cambian hasta que
         se editen (el filtro actúa al guardar).
 
+- [ ] Administración: filtros de «Solicitudes» y datos del comprador en «Devoluciones» (solo
+      cambia la interfaz y lo que se lee: no lleva migración ni `deploy:authorize`). Con una
+      cuenta de administrador:
+  - [ ] En «Solicitudes», escribir «quito» y pulsar «Filtrar» (con «Estado» en «Todos») ya
+        no da una página de error: muestra las solicitudes de Quito y «N solicitudes con
+        estos filtros».
+  - [ ] Los filtros «Estado», «Operación», «Tipo», «Ciudad», «Sector», «Habitaciones mín.»
+        y «Ordenar por» (más recientes / más antiguas) funcionan, solos y combinados;
+        «Limpiar» vuelve a la lista completa. «Buscar» encuentra por nombre, correo o
+        teléfono del comprador.
+  - [ ] El marketplace del agente se ve y filtra igual que antes.
+  - [ ] En «Devoluciones», cada solicitud muestra bajo el nombre el teléfono y el correo del
+        usuario.
+  - [ ] Al abrir «Ver conversación y expediente», aparece la tarjeta «Datos del comprador»:
+        nombre completo, correo y teléfono de la cuenta, desde cuándo es usuario, lo que
+        escribió en esa solicitud, y cuántas solicitudes, leads comprados y devoluciones
+        (pedidas y aprobadas) tiene. Una cuenta desactivada lo indica.
+  - [ ] Español neutro: en la configuración de pagos se lee «deja esto vacío», y no queda
+        voseo en los avisos de devolución.
+
 - [ ] Nombre(s) y apellido(s) por separado, y el agente ve «Luis M...» hasta tener
       el contacto del comprador (lleva una migración: las columnas `firstNames` y
       `lastNames` de `User`, vacías y sin tocar ningún dato; hace falta

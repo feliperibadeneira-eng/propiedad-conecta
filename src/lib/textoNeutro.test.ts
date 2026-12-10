@@ -7,10 +7,23 @@ import path from "node:path";
 const SRC = path.resolve(import.meta.dirname, "..");
 
 // Formas de voseo frecuentes: verbos conjugados y mandatos con acento final.
-// Ojo: las formas de «tú» («Marca», «Ingresa») y de voseo («Marcá», «Ingresá») solo
-// se distinguen por la tilde, así que aquí van únicamente las formas con tilde.
-const VOSEO =
-  /\b(podés|tenés|querés|sabés|dejás|preferís|necesitás|hacés|Seleccioná|Contanos|Avisanos|Mirá|Marcá|Subí|Escribí|Enviá|Elegí|Completá|Revisá|Intentá|Ingresá|Agregá|Pulsá|Fijate|Acordate|Tené)\b/;
+// Formas de voseo que no existen en «tú»: «podés», «elegí», «intentá»… Ojo: la «\b» de
+// JavaScript no reconoce una vocal con tilde como letra, así que se usan límites de
+// letra Unicode (con «i» para mayúsculas y minúsculas). Las formas que coinciden con
+// «tú» («estás», «podrás») no están en la lista.
+const VOSEO = new RegExp(
+  "(?<![\\p{L}])(" +
+    [
+      "vos", "podés", "tenés", "querés", "sabés", "dejás", "preferís", "necesitás", "hacés", "vení", "andá",
+      "tené", "dejá", "pagá", "cargá", "usá", "probá", "volvé", "esperá", "consultá", "confirmá", "contactá",
+      "llamá", "guardá", "cambiá", "buscá", "publicá", "cerrá", "fijá", "aprovechá", "registrá", "descargá",
+      "activá", "desactivá", "actualizá", "verificá", "tomá", "poné", "sacá", "mandá", "decí", "fijate",
+      "acordate", "asegurate", "contanos", "avisanos", "seleccioná", "mirá", "marcá", "subí", "escribí",
+      "enviá", "elegí", "completá", "revisá", "intentá", "ingresá", "agregá", "pulsá", "reintentá",
+    ].join("|") +
+    ")(?![\\p{L}])",
+  "iu",
+);
 
 function sourceFiles(dir: string): string[] {
   return readdirSync(path.join(SRC, dir), { recursive: true })

@@ -81,6 +81,11 @@ export default async function AdminRefundsPage() {
                       Agente: {r.leadPurchase.agent.user.name} · Usuario:{" "}
                       {r.leadPurchase.request.buyer.user.name}
                     </p>
+                    <p className="text-xs text-muted-2">
+                      Contacto del usuario: {r.leadPurchase.request.contactPhone}
+                      {" · "}
+                      {r.leadPurchase.request.contactEmail ?? r.leadPurchase.request.buyer.user.email}
+                    </p>
                     <p className="mt-1 text-xs text-muted-2">
                       Solicitada el {formatDate(r.requestedAt)} · Motivo:{" "}
                       {REFUND_CATEGORY_LABELS[r.category]}

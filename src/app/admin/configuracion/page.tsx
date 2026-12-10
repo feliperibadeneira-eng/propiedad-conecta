@@ -110,7 +110,7 @@ export default async function AdminSettingsPage() {
 
               <Field
                 label="Instrucciones adicionales"
-                hint="Se muestra tal cual al agente en la pantalla de pago. No inventes datos bancarios: dejá esto vacío hasta tener el método real."
+                hint="Se muestra tal cual al agente en la pantalla de pago. No inventes datos bancarios: deja esto vacío hasta tener el método real."
               >
                 <textarea
                   name={SETTINGS.paymentInstructions.key}
