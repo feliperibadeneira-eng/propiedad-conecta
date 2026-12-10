@@ -50,7 +50,7 @@ export function RequestRefundDialog({
             <span className="mb-1.5 block font-medium">Motivo</span>
             <select name="category" defaultValue="" required className={inputBase}>
               <option value="" disabled hidden>
-                Seleccioná un motivo
+                Selecciona un motivo
               </option>
               {Object.entries(REFUND_CATEGORY_LABELS).map(([value, label]) => (
                 <option key={value} value={value}>
@@ -61,7 +61,7 @@ export function RequestRefundDialog({
           </label>
 
           <label className="mt-3 block text-sm">
-            <span className="mb-1.5 block font-medium">Contanos qué pasó</span>
+            <span className="mb-1.5 block font-medium">Cuéntanos qué pasó</span>
             <textarea
               name="reason"
               required

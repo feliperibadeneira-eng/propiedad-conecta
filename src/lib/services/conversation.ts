@@ -7,7 +7,7 @@ import {
   sendTextMessageSchema,
   sendPropertyShareMessageSchema,
 } from "@/lib/validators/conversation";
-import { detectPossibleContactInfo, type ContactDetectionType } from "@/lib/contactDetection";
+import { BLOCKED_CONTACT_LABELS, findBlockedContact } from "@/lib/contactPolicy";
 import { buyerContactVisibleToAgent } from "@/lib/services/contactAccess";
 import { maskedPersonName } from "@/lib/personName";
 import { chatClosedReason, CHAT_CLOSED_TEXT, type ChatClosedReason } from "@/lib/chatStatus";
@@ -37,24 +37,13 @@ async function assertChatOpen(tx: Db, leadPurchaseId: string): Promise<void> {
 // envía a su navegador.
 const PARTY_OMIT = { propertySnapshot: true } as const;
 
-// Solo BLOCK: WARN/REVIEW (teléfonos, secuencias sospechosas) se dejan
-// pasar a propósito — colisionan demasiado con precios/fechas/códigos del
-// dominio inmobiliario (ver contactDetection.ts) y hoy no existe ninguna
-// cola de revisión donde mandar un caso ambiguo. Esto solo cierra el caso
-// inequívoco: email/links para saltarse el desbloqueo pago del contacto.
-const BLOCKED_CONTACT_TYPE_LABELS: Partial<Record<ContactDetectionType, string>> = {
-  EMAIL: "un email",
-  WHATSAPP_LINK: "un link de WhatsApp",
-  SOCIAL_LINK: "un link de red social",
-  GENERIC_URL: "un link",
-};
-
+// Qué no se puede escribir en el chat: correos, enlaces y teléfonos (ver
+// contactPolicy.ts, que también decide qué números son precios y pasan).
 function assertNoBlockedContactInfo(body: string): void {
-  const match = detectPossibleContactInfo(body).find((m) => m.suggestedAction === "BLOCK");
-  if (!match) return;
-  const label = BLOCKED_CONTACT_TYPE_LABELS[match.type] ?? "un dato de contacto";
+  const blocked = findBlockedContact(body);
+  if (!blocked) return;
   throw new ConversationError(
-    `No podés compartir ${label} por el chat — el contacto permanece protegido hasta que se desbloquee el lead.`,
+    `No puedes compartir ${BLOCKED_CONTACT_LABELS[blocked.kind]} por el chat — el contacto permanece protegido hasta que se desbloquee el lead.`,
   );
 }
 

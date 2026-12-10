@@ -17,7 +17,7 @@ export const refundCategorySchema = z.enum([
 export const refundReasonSchema = z
   .string()
   .trim()
-  .min(1, "Tenés que indicar un motivo.")
+  .min(1, "Tienes que indicar un motivo.")
   .max(MAX_REASON_LENGTH, `El motivo no puede superar los ${MAX_REASON_LENGTH} caracteres.`);
 
 // Opcional (decisión del usuario): evidencia como texto libre, sin mínimo.
@@ -43,7 +43,7 @@ export type RequestRefundInput = z.infer<typeof requestRefundSchema>;
 export const decisionReasonSchema = z
   .string()
   .trim()
-  .min(1, "Tenés que indicar el motivo de la decisión.")
+  .min(1, "Tienes que indicar el motivo de la decisión.")
   .max(
     MAX_DECISION_REASON_LENGTH,
     `El motivo no puede superar los ${MAX_DECISION_REASON_LENGTH} caracteres.`,

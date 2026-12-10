@@ -102,7 +102,7 @@ export default async function AgentCreditsPage() {
 
           {deunaQrImage && (
             <Card className="mt-5 p-6 text-center">
-              <h3 className="font-semibold">También podés pagar con Deuna</h3>
+              <h3 className="font-semibold">También puedes pagar con Deuna</h3>
               {/* eslint-disable-next-line @next/next/no-img-element -- data URI, no un asset estático */}
               <img
                 src={deunaQrImage}

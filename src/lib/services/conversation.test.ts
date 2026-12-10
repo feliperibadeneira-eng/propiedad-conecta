@@ -349,41 +349,50 @@ test("sendTextMessageAsAgent rechaza un body de más de 2000 caracteres", async 
   );
 });
 
-test("sendTextMessageAsAgent/Buyer bloquean un email o un link, pero dejan pasar un teléfono", async () => {
+test("sendTextMessageAsAgent/Buyer bloquean un email, un link o un teléfono, y dejan pasar un presupuesto", async () => {
   const { agentUser, agentProfile, buyerUser, buyerProfile, purchase } = await makeLeadPurchase();
-
-  await assert.rejects(
-    () => sendTextMessageAsAgent({
+  const asAgent = (body: string) =>
+    sendTextMessageAsAgent({
       agentUserId: agentUser.id,
       agentProfileId: agentProfile.id,
       leadPurchaseId: purchase.id,
-      body: "Escribime a juan.perez@gmail.com",
-    }),
-    ConversationError,
-  );
-  await assert.rejects(
-    () => sendTextMessageAsBuyer({
+      body,
+    });
+  const asBuyer = (body: string) =>
+    sendTextMessageAsBuyer({
       buyerUserId: buyerUser.id,
       buyerProfileId: buyerProfile.id,
       leadPurchaseId: purchase.id,
-      body: "Mejor hablemos por wa.me/593987654321",
-    }),
-    ConversationError,
+      body,
+    });
+
+  await assert.rejects(() => asAgent("Escríbeme a juan.perez@gmail.com"), ConversationError);
+  await assert.rejects(() => asBuyer("Mejor hablemos por wa.me/593987654321"), ConversationError);
+  // Teléfonos: del agente y del comprador, con el mensaje en español neutro.
+  await assert.rejects(
+    () => asAgent("Te contacto al 0998887766 si prefieres"),
+    (e: unknown) =>
+      e instanceof ConversationError &&
+      /^No puedes compartir un teléfono por el chat/.test(e.message) &&
+      !/podés/.test(e.message),
   );
+  await assert.rejects(() => asBuyer("Mi número es 099 123 4567"), ConversationError);
+  await assert.rejects(() => asBuyer("Llámame al +593 99 123 4567"), ConversationError);
+
   const blockedCount = await prisma.conversationMessage.count({
     where: { senderUserId: { in: [agentUser.id, buyerUser.id] } },
   });
   assert.equal(blockedCount, 0, "ningún mensaje bloqueado debe haberse creado");
 
-  // WARN/REVIEW (teléfonos) se dejan pasar a propósito — ver el comentario
-  // de assertNoBlockedContactInfo en conversation.ts.
-  const message = await sendTextMessageAsAgent({
-    agentUserId: agentUser.id,
-    agentProfileId: agentProfile.id,
-    leadPurchaseId: purchase.id,
-    body: "Te contacto al 0998887766 si preferís",
-  });
-  assert.equal(message.body, "Te contacto al 0998887766 si preferís");
+  // Los números normales del negocio siguen pasando.
+  for (const body of [
+    "Mi presupuesto máximo es 1850000",
+    "Busco hasta $150.000, de 120 m2 y 3 habitaciones",
+    "Podemos visitarla el 15-12-2026 a las 10:30",
+  ]) {
+    const message = await asBuyer(body);
+    assert.equal(message.body, body);
+  }
 });
 
 test("sendTextMessageAsAgent lanza error si el agente no es dueño del LeadPurchase (ajeno) y no crea ningún mensaje", async () => {
@@ -471,6 +480,25 @@ test("sendPropertyShareMessage bloquea un comentario con contacto bloqueado, sin
     where: { leadPurchaseId: purchase.id, propertyId: property.id },
   });
   assert.equal(shareCount, 0, "no debe crearse el PropertyShare si el comentario queda bloqueado");
+});
+
+test("sendPropertyShareMessage también bloquea un teléfono en el comentario", async () => {
+  const { agentUser, agentProfile, purchase } = await makeLeadPurchase();
+  const property = await makeProperty(agentProfile.id);
+  await assert.rejects(
+    () => sendPropertyShareMessage({
+      agentUserId: agentUser.id,
+      agentProfileId: agentProfile.id,
+      leadPurchaseId: purchase.id,
+      propertyId: property.id,
+      body: "Mira esta y llámame al 0998887766",
+    }),
+    ConversationError,
+  );
+  assert.equal(
+    await prisma.propertyShare.count({ where: { leadPurchaseId: purchase.id, propertyId: property.id } }),
+    0,
+  );
 });
 
 test("sendPropertyShareMessage no duplica: reenviar la misma propiedad devuelve el mensaje que ya existe", async () => {
