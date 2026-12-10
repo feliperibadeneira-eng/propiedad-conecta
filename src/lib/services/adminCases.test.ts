@@ -1008,3 +1008,128 @@ test("solo salen las propiedades compartidas de este caso, no las de otros leads
   const data = await getRefundCaseForAdmin({ adminUserId: admin.id, refundRequestId: refund.id });
   assert.deepEqual(data.sharesWithoutMessage, []);
 });
+
+// ---------- Línea de tiempo del caso ----------
+
+const HOUR_MS = 60 * 60 * 1000;
+
+test("la línea de tiempo cuenta quién escribió primero, cuándo se leyó y cuándo se vio el contacto", async () => {
+  const admin = await makeUser("ADMIN");
+  const c = await makeCase();
+  // Todo se cuenta desde la hora de la compra, para no depender del reloj.
+  const base = c.purchase.purchasedAt.getTime();
+  const at = (h: number) => new Date(base + h * HOUR_MS);
+
+  const a1 = await sendTextMessageAsAgent({
+    agentUserId: c.agentUser.id,
+    agentProfileId: c.agentProfile.id,
+    leadPurchaseId: c.purchase.id,
+    body: "Hola, soy tu agente.",
+  });
+  const b1 = await sendTextMessageAsBuyer({
+    buyerUserId: c.buyerUser.id,
+    buyerProfileId: c.buyerProfile.id,
+    leadPurchaseId: c.purchase.id,
+    body: "Hola, buenas tardes.",
+  });
+  const a2 = await sendTextMessageAsAgent({
+    agentUserId: c.agentUser.id,
+    agentProfileId: c.agentProfile.id,
+    leadPurchaseId: c.purchase.id,
+    body: "¿Qué zona prefieres?",
+  });
+  // Fechas fijas: el agente escribe a la hora 1; el comprador abre el chat a la 3
+  // y responde a la 4; el agente vuelve a escribir a la 5.
+  await prisma.conversationMessage.update({ where: { id: a1.id }, data: { createdAt: at(1), readAt: at(3) } });
+  await prisma.conversationMessage.update({ where: { id: b1.id }, data: { createdAt: at(4) } });
+  await prisma.conversationMessage.update({ where: { id: a2.id }, data: { createdAt: at(5), readAt: at(9) } });
+  await prisma.leadPurchase.update({
+    where: { id: c.purchase.id },
+    data: { status: "CONTACTED", contactedAt: at(0.5) },
+  });
+  await prisma.contactRevealEvent.create({
+    data: {
+      leadPurchaseId: c.purchase.id,
+      direction: "BUYER_TO_AGENT",
+      method: "PHONE",
+      path: "AGENT_INITIATED",
+      initiatedByUserId: c.agentUser.id,
+      authorizedByUserId: c.agentUser.id,
+      revealedByUserId: c.agentUser.id,
+      noticeVersion: "v1",
+      revealedAt: at(2),
+    },
+  });
+  const refund = await openRefund(c);
+  await prisma.refundRequest.update({ where: { id: refund.id }, data: { requestedAt: at(10) } });
+
+  const { timeline } = await getRefundCaseForAdmin({ adminUserId: admin.id, refundRequestId: refund.id });
+
+  assert.deepEqual(
+    timeline.events.map((e) => e.key),
+    [
+      "purchased",
+      "contacted-mark",
+      "agent-first-message",
+      "agent-saw-contact",
+      "buyer-first-read",
+      "buyer-first-message",
+      "refund-requested",
+    ],
+  );
+  const when = (key: string) => timeline.events.find((e) => e.key === key)?.at.getTime();
+  assert.equal(when("agent-first-message"), at(1).getTime());
+  assert.equal(when("buyer-first-read"), at(3).getTime(), "la primera lectura, no la última");
+  assert.equal(when("buyer-first-message"), at(4).getTime());
+  assert.ok(timeline.findings.includes("Pasaron 9 h entre el primer mensaje del agente y la solicitud de devolución."));
+  assert.ok(timeline.findings.some((f) => f.includes("abrió la conversación 2 h después")));
+  assert.ok(timeline.findings.some((f) => f.includes("escribió su primer mensaje 3 h después") && f.includes("1 mensaje en total")));
+  assert.ok(
+    timeline.findings.some((f) => f.includes("1 h después de su primer mensaje") && f.includes("todavía no había escrito")),
+    "vio el contacto 1 h después de escribir y antes de que el comprador respondiera",
+  );
+});
+
+test("la línea de tiempo de un caso sin mensajes dice que el agente no escribió ni vio el contacto", async () => {
+  const admin = await makeUser("ADMIN");
+  const c = await makeCase();
+  const refund = await openRefund(c);
+
+  const data = await getRefundCaseForAdmin({ adminUserId: admin.id, refundRequestId: refund.id });
+  assert.deepEqual(data.timeline.events.map((e) => e.key), ["purchased", "refund-requested"]);
+  assert.ok(data.timeline.findings.includes("El agente no escribió nunca en el chat."));
+  assert.ok(data.timeline.findings.includes("El agente no vio el contacto del comprador."));
+});
+
+test("una compra anterior a «Ver contacto» avisa que no hay registro de cuándo el agente vio el contacto", async () => {
+  const admin = await makeUser("ADMIN");
+  const c = await makeCase();
+  await prisma.leadPurchase.update({
+    where: { id: c.purchase.id },
+    data: { purchasedAt: new Date("2026-11-01T12:00:00Z") },
+  });
+  const refund = await openRefund(c);
+
+  const { timeline } = await getRefundCaseForAdmin({ adminUserId: admin.id, refundRequestId: refund.id });
+  assert.ok(timeline.findings.some((f) => f.includes("anterior a «Ver contacto»")));
+});
+
+test("calcular la línea de tiempo no marca mensajes como leídos ni escribe nada más que el registro de acceso", async () => {
+  const admin = await makeUser("ADMIN");
+  const c = await makeCase();
+  const msg = await sendTextMessageAsAgent({
+    agentUserId: c.agentUser.id,
+    agentProfileId: c.agentProfile.id,
+    leadPurchaseId: c.purchase.id,
+    body: "Hola",
+  });
+  const refund = await openRefund(c);
+  const before = await prisma.conversationMessage.findUniqueOrThrow({ where: { id: msg.id } });
+
+  const { timeline } = await getRefundCaseForAdmin({ adminUserId: admin.id, refundRequestId: refund.id });
+
+  const after = await prisma.conversationMessage.findUniqueOrThrow({ where: { id: msg.id } });
+  assert.equal(after.readAt, before.readAt, "el administrador no marca nada como leído");
+  assert.equal(after.readAt, null);
+  assert.ok(timeline.findings.includes("El comprador no abrió la conversación: ningún mensaje del agente figura como leído."));
+});

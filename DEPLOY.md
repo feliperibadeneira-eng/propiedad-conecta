@@ -461,6 +461,34 @@ rol `ADMIN`: eso no demuestra que puedas entrar con ella.
   - [ ] Con otra cuenta de comprador, abrir `/api/propiedades/fotos/<id>` de una
         de esas fotos: no la muestra.
 
+- [ ] Mensaje claro al pedir una devolución y línea de tiempo del caso (no
+      lleva migración y no cambia ninguna regla: quién puede pedir una
+      devolución y cuándo es exactamente igual que antes). Con un agente de
+      prueba y un lead comprado:
+  - [ ] Sin marcar «Contacté al lead», pedir la devolución «El usuario no
+        respondió»: el mensaje dice «Primero marca "Contacté al lead"…», no el
+        texto largo con tres causas.
+  - [ ] Marcar «Contacté al lead» y volver a pedirla enseguida: el mensaje dice
+        «Todavía no pasaron las 48 horas…» y la fecha y hora exactas (hora de
+        Ecuador) desde las que se podrá. En la ficha del lead, el aviso de
+        arriba dice la misma fecha.
+  - [ ] Con un lead donde el agente ya compartió su contacto, pedir «El
+        usuario no respondió» o «Lead no válido»: el mensaje dice que ya
+        compartió su contacto y que solo queda «Error de la plataforma».
+  - [ ] Con un lead ya liberado: el mensaje dice que ya no está activo y su
+        estado.
+  - [ ] Como administrador, abrir una devolución con chat: sobre la
+        conversación aparece la tarjeta «Línea de tiempo» con la compra,
+        «Contacté al lead», el primer mensaje del agente, cuándo el comprador
+        abrió la conversación, su primer mensaje, si el agente vio el contacto
+        y la solicitud, en orden. Debajo, «Datos para la revisión» con las
+        horas entre el primer mensaje y la devolución.
+  - [ ] En un lead donde el comprador no escribió, la tarjeta lo dice. En un
+        lead anterior a «Ver contacto», avisa que no hay registro de cuándo
+        el agente vio el contacto.
+  - [ ] Abrir el caso no marca ningún mensaje como leído (el agente sigue viendo
+        sus mensajes como no leídos por el comprador).
+
 ## Qué queda pendiente después de esto
 
 - **Pagos**: siguen siendo 100% manuales (revisión humana de comprobantes).

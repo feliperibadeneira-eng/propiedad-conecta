@@ -13,7 +13,8 @@ import { Card } from "@/components/ui/Card";
 import { Badge } from "@/components/ui/Badge";
 import { buttonClasses } from "@/components/ui/Button";
 import { WhatsAppButton } from "@/components/WhatsAppButton";
-import { formatDate, formatUSD } from "@/lib/format";
+import { formatDate, formatDateTime, formatUSD } from "@/lib/format";
+import { refundWaitEndsAt } from "@/lib/refundEligibility";
 import {
   PROPERTY_TYPE_LABELS,
   LEAD_PURCHASE_STATUS_LABELS,
@@ -260,9 +261,19 @@ export default async function PurchasedLeadDetailPage({
             </div>
           ) : purchase.status === "CONTACTED" ? (
             <p className="mt-4 text-sm text-muted-2">
-              Vas a poder solicitar la devolución {refundEligibleHours}h
-              después de marcar &quot;Contacté al lead&quot;, si el usuario
-              no responde.
+              {purchase.contactedAt ? (
+                <>
+                  Podrás solicitar la devolución a partir del{" "}
+                  {formatDateTime(refundWaitEndsAt(purchase.contactedAt, refundEligibleHours))} (
+                  {refundEligibleHours}h después de marcar &quot;Contacté al lead&quot;), si el usuario
+                  no responde.
+                </>
+              ) : (
+                <>
+                  Vas a poder solicitar la devolución {refundEligibleHours}h después de marcar
+                  &quot;Contacté al lead&quot;, si el usuario no responde.
+                </>
+              )}
             </p>
           ) : (
             <p className="mt-4 text-sm text-muted-2">

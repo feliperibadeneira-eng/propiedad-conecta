@@ -24,6 +24,8 @@
 //    si la propiedad cambió después, con la fecha del cambio.
 import { prisma } from "@/lib/db";
 import { logAudit } from "@/lib/services/audit";
+import { buyerContactRevealRequired } from "@/lib/services/contactAccess";
+import { buildCaseTimeline } from "@/lib/refundTimeline";
 import {
   describePropertyChanges,
   parsePropertySnapshot,
@@ -156,6 +158,50 @@ export async function getRefundCaseForAdmin(params: {
       include: { revealedBy: { select: { id: true, name: true, role: true } } },
     });
 
+    // Datos del chat para la línea de tiempo: quién escribió primero, cuántos
+    // mensajes, y cuándo abrió el comprador la conversación (readAt de los
+    // mensajes del agente). Solo conteos y fechas: ningún texto, ninguna escritura.
+    const agentUserId = lead.agent.user.id;
+    const buyerUserId = lead.request.buyer.user.id;
+    let agentStats = { count: 0, first: null as Date | null, firstReadByBuyer: null as Date | null };
+    let buyerStats = { count: 0, first: null as Date | null };
+    if (conversation) {
+      const agentAgg = await tx.conversationMessage.aggregate({
+        where: { conversationId: conversation.id, senderUserId: agentUserId },
+        _count: { _all: true },
+        _min: { createdAt: true },
+      });
+      const agentReadAgg = await tx.conversationMessage.aggregate({
+        where: { conversationId: conversation.id, senderUserId: agentUserId, readAt: { not: null } },
+        _min: { readAt: true },
+      });
+      const buyerAgg = await tx.conversationMessage.aggregate({
+        where: { conversationId: conversation.id, senderUserId: buyerUserId },
+        _count: { _all: true },
+        _min: { createdAt: true },
+      });
+      agentStats = {
+        count: agentAgg._count._all,
+        first: agentAgg._min.createdAt,
+        firstReadByBuyer: agentReadAgg._min.readAt,
+      };
+      buyerStats = { count: buyerAgg._count._all, first: buyerAgg._min.createdAt };
+    }
+    const timeline = buildCaseTimeline({
+      purchasedAt: lead.purchasedAt,
+      contactVisibleFromPurchase: !buyerContactRevealRequired(lead.purchasedAt),
+      contactedAt: lead.contactedAt,
+      refundRequestedAt: refund.requestedAt,
+      refundCategory: refund.category,
+      agentMessages: agentStats,
+      buyerMessages: buyerStats,
+      reveals: reveals.map((r) => ({
+        direction: r.direction,
+        method: r.method,
+        revealedAt: r.revealedAt,
+      })),
+    });
+
     // Propiedades que figuran como compartidas pero no tienen mensaje en el chat:
     // se compartieron antes de que el envío dejara mensaje y copia. De ellas no hay
     // copia de lo que vio el comprador, así que se muestran con los datos de hoy.
@@ -225,6 +271,7 @@ export async function getRefundCaseForAdmin(params: {
         buyer: lead.request.buyer.user,
       },
       hasConversation: conversation !== null,
+      timeline,
       messages: page.messages.map((m) => toAdminMessage(m, retiredAtByPhotoId)),
       olderCursor: page.olderCursor,
       refundMarker: {
