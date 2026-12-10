@@ -14,6 +14,8 @@ import { formatRelativeTime } from "@/lib/format";
 import { submitKeepingValues } from "@/lib/submitKeepingValues";
 import { CHAT_REVIEW_NOTICE } from "@/lib/chatNotice";
 import { propertyShareText } from "@/lib/chatMessageText";
+import type { BuyerSharedProperty } from "@/lib/services/buyerSharedProperties";
+import { SharedPropertyViewer } from "./SharedPropertyViewer";
 
 type MessagesPage = Awaited<ReturnType<typeof listConversationMessagesAction>>;
 type ConversationMessage = MessagesPage["messages"][number];
@@ -24,10 +26,13 @@ export function ConversationPanel({
   leadPurchaseId,
   currentUserId,
   initialMessages,
+  sharedProperties = [],
 }: {
   leadPurchaseId: string;
   currentUserId: string;
   initialMessages: ConversationMessage[] | null;
+  // Propiedades compartidas en esta conversación, para abrirlas desde el chat.
+  sharedProperties?: BuyerSharedProperty[];
 }) {
   // Fase 1 (mayor visibilidad): abierto por defecto en vez de detrás de
   // "Ver conversación" — igual que ya era el chat del agente.
@@ -144,6 +149,20 @@ export function ConversationPanel({
                       <p className="whitespace-pre-wrap break-words">
                         {m.type === "TEXT" ? m.body : propertyShareText(m.propertyShare?.property?.title)}
                       </p>
+                      {m.type === "PROPERTY_SHARE" &&
+                        (() => {
+                          const share = sharedProperties.find((s) => s.shareId === m.propertyShareId);
+                          return share?.property ? (
+                            <SharedPropertyViewer
+                              share={share}
+                              className={`mt-1 text-xs font-medium underline ${
+                                isOwn ? "text-accent-foreground" : "text-accent"
+                              }`}
+                            >
+                              Ver propiedad
+                            </SharedPropertyViewer>
+                          ) : null;
+                        })()}
                       <p
                         className={`mt-1 text-[11px] ${
                           isOwn ? "text-accent-foreground/70" : "text-muted-2"

@@ -5,9 +5,10 @@
 //     de una propiedad arrastra sus fotos en cascada). «Eliminar» una foto la
 //     retira: PropertyImage.retiredAt.
 //  2. Toda lectura de fotos que alimenta una pantalla del agente o del
-//     comprador excluye las retiradas. Solo dos archivos pueden leerlas todas
-//     (por diseño): el que decide quién ve cada archivo y el del expediente del
-//     administrador.
+//     comprador excluye las retiradas. Solo tres archivos pueden leerlas todas
+//     (por diseño): el que decide quién ve cada archivo, el expediente del
+//     administrador y el que arma lo que ve el comprador (con una devolución
+//     solicitada ve la versión compartida, que puede incluir fotos retiradas).
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readdirSync, readFileSync, statSync } from "node:fs";
@@ -37,6 +38,7 @@ const files = sourceFiles(SRC).map((file) => ({
 const MAY_READ_RETIRED = new Set([
   "lib/services/propertyImageAccess.ts", // decide, por quién mira, qué foto se entrega
   "lib/services/adminCases.ts", // expediente del administrador: ve las originales
+  "lib/services/buyerSharedProperties.ts", // lo que ve el comprador: actual, o la versión compartida
 ]);
 
 test("la aplicación no borra fotos ni propiedades: las fotos se retiran", () => {

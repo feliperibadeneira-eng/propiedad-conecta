@@ -9,8 +9,8 @@ import { test, after } from "node:test";
 import assert from "node:assert/strict";
 import { prisma } from "../db";
 import { hashPassword } from "../password";
-import { purchaseWithCredits } from "./purchase";
-import { createProperty } from "./properties";
+import { purchaseWithCredits, requestRefund } from "./purchase";
+import { createProperty, updateProperty } from "./properties";
 import { shareProperty, PropertyShareError } from "./propertyShares";
 import { addPropertyImages, retirePropertyImage } from "./propertyImages";
 import { parsePropertySnapshot } from "@/lib/propertySnapshot";
@@ -19,6 +19,7 @@ import {
   getConversationForBuyer,
   listMessagesForAgent,
   listMessagesForBuyer,
+  pollMessagesForBuyer,
   sendTextMessageAsAgent,
   sendTextMessageAsBuyer,
   sendPropertyShareMessage,
@@ -104,6 +105,10 @@ async function makeProperty(agentProfileId: string) {
 }
 
 after(async () => {
+  // RefundAudit tiene onDelete: Restrict a propósito: hay que borrarla antes.
+  await prisma.refundAudit.deleteMany({
+    where: { refundRequest: { leadPurchase: { requestId: { in: createdRequestIds } } } },
+  });
   await prisma.propertyRequest.deleteMany({ where: { id: { in: createdRequestIds } } });
   await prisma.user.deleteMany({ where: { id: { in: createdUserIds } } });
   await prisma.$disconnect();
@@ -525,6 +530,56 @@ test("la copia guarda la lista ordenada de fotos vigentes: sin las retiradas", a
   assert.equal(snap?.primaryPhotoId, a.id);
   // Los bytes no se copian al mensaje: solo identificadores.
   assert.ok(!JSON.stringify(stored.propertySnapshot).includes("data"));
+});
+
+test("el comprador lee en el chat el título actual, y con una devolución solicitada el de lo que se compartió", async () => {
+  const { agentUser, agentProfile, buyerProfile, purchase } = await makeLeadPurchase();
+  const property = await makeProperty(agentProfile.id);
+  const ORIGINAL = "Propiedad de prueba (conversación)";
+  const BASE = {
+    operationType: "COMPRAR",
+    propertyType: "DEPARTAMENTO",
+    price: 120000,
+    provincia: "Pichincha",
+    ciudad: "Quito",
+    squareMeters: 90,
+  } as const;
+  const titleOf = (page: { messages: { type: string; propertyShare: { property: { title: string } | null } | null }[] }) =>
+    page.messages.find((m) => m.type === "PROPERTY_SHARE")?.propertyShare?.property?.title;
+
+  const shared = await sendPropertyShareMessage({
+    agentUserId: agentUser.id,
+    agentProfileId: agentProfile.id,
+    leadPurchaseId: purchase.id,
+    propertyId: property.id,
+  });
+
+  // Sin devolución: vale el título de hoy, para las dos partes.
+  await updateProperty(agentProfile.id, property.id, { ...BASE, title: "Título corregido por el agente" });
+  assert.equal(titleOf(await listMessagesForBuyer(buyerProfile.id, purchase.id)), "Título corregido por el agente");
+
+  // Se pide la devolución y después el agente cambia el título.
+  await requestRefund({
+    agentProfileId: agentProfile.id,
+    agentUserId: agentUser.id,
+    leadPurchaseId: purchase.id,
+    category: "LEAD_QUALITY",
+    reason: "Número incorrecto",
+  });
+  await updateProperty(agentProfile.id, property.id, { ...BASE, title: "Casa — llámame al 099 123 4567" });
+
+  assert.equal(
+    titleOf(await listMessagesForBuyer(buyerProfile.id, purchase.id)),
+    ORIGINAL,
+    "el comprador lee el título de lo que se compartió, no el cambiado después",
+  );
+  const polled = await pollMessagesForBuyer(buyerProfile.id, (await prisma.buyerProfile.findUniqueOrThrow({ where: { id: buyerProfile.id } })).userId, purchase.id, {
+    createdAt: new Date(shared.createdAt.getTime() - 1000),
+    id: "00000000-0000-0000-0000-000000000000",
+  });
+  assert.equal(titleOf(polled), ORIGINAL, "también al sondear mensajes nuevos");
+  // El agente sigue viendo su propiedad como está hoy.
+  assert.equal(titleOf(await listMessagesForAgent(agentProfile.id, purchase.id)), "Casa — llámame al 099 123 4567");
 });
 
 test("si el mensaje no se puede guardar, la propiedad tampoco queda como compartida", async () => {

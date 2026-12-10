@@ -1,4 +1,4 @@
-type Size = "sm" | "md";
+type Size = "sm" | "md" | "lg";
 
 // `m-auto` es necesario: el preflight de Tailwind pone margin: 0 a todo y eso
 // anula el centrado que el navegador da por defecto a un <dialog> modal.
@@ -8,6 +8,7 @@ const base =
 const sizes: Record<Size, string> = {
   sm: "max-w-sm",
   md: "max-w-md",
+  lg: "max-w-2xl",
 };
 
 // Clase compartida para el elemento <dialog> nativo. Cada modal sigue

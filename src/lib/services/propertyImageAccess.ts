@@ -1,4 +1,5 @@
 import { prisma } from "@/lib/db";
+import { buyerMaySeePhoto } from "@/lib/services/buyerSharedProperties";
 
 // Quién puede ver los bytes de una foto de propiedad. Este es el único lugar
 // donde se decide: la ruta /api/propiedades/fotos/[id] solo llama a esta función.
@@ -8,11 +9,16 @@ import { prisma } from "@/lib/db";
 //  - El administrador ve cualquier foto, retirada o no, de una propiedad que se
 //    compartió en un lead con solicitud de devolución: es lo que necesita para
 //    revisar el caso. Ninguna otra foto.
-//  - Nadie más. (El comprador todavía no tiene acceso: llega con el visor.)
+//  - El comprador ve las fotos de las propiedades que un agente le compartió
+//    mientras ese lead siga activo; qué fotos exactamente (las actuales o, si ya
+//    hay una devolución solicitada, las de la versión compartida) lo decide
+//    buyerSharedProperties.ts.
+//  - Nadie más.
 export type PhotoViewer = {
   id: string;
   role: "BUYER" | "AGENT" | "ADMIN";
   agentProfileId: string | null;
+  buyerProfileId: string | null;
 };
 
 export type PhotoAccessResult =
@@ -39,6 +45,10 @@ export async function getPropertyImageForViewer(
   }
 
   if (viewer.role === "ADMIN" && (await isPartOfRefundCase(imageId))) {
+    return { ok: true, data: new Uint8Array(image.data) };
+  }
+
+  if (viewer.role === "BUYER" && viewer.buyerProfileId && (await buyerMaySeePhoto(viewer.buyerProfileId, imageId))) {
     return { ok: true, data: new Uint8Array(image.data) };
   }
 
