@@ -634,6 +634,22 @@ rol `ADMIN`: eso no demuestra que puedas entrar con ella.
   - [ ] Una solicitud cerrada conserva el teléfono que tenía.
   - [ ] Un teléfono muy corto («123») se rechaza con un aviso.
 
+- [ ] Tarjeta de «Mis leads» clicable, chat más visible y enlace «Para agentes» (solo
+      cambia la interfaz: no lleva migración ni `deploy:authorize`). Con una cuenta de
+      agente de prueba que tenga al menos un lead:
+  - [ ] En «Mis leads», hacer clic en el nombre o en un espacio vacío de la tarjeta abre
+        la ficha del lead.
+  - [ ] Los botones de la tarjeta («Ver contacto», «Marcar cita agendada», «Liberar
+        lead», «Solicitar devolución», WhatsApp) siguen haciendo lo suyo y NO abren la
+        ficha. Se puede seleccionar el teléfono y copiarlo.
+  - [ ] «Ver conversación» es el primer botón, con color principal; con mensajes sin leer
+        muestra «N nuevos».
+  - [ ] En la ficha del lead, el chat aparece justo debajo de los botones de contacto,
+        antes de «Tus propiedades».
+  - [ ] Sin sesión, «Para agentes» (menú de arriba) lleva a «Regístrate como agente», que
+        trae «¿Ya tienes cuenta? Ingresa». Con sesión de agente, lleva al marketplace, y
+        abrir `/agente/registro` redirige al marketplace.
+
 ## Qué queda pendiente después de esto
 
 - **Pagos**: siguen siendo 100% manuales (revisión humana de comprobantes).

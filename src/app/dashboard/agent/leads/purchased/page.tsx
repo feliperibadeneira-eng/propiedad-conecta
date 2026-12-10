@@ -30,6 +30,12 @@ import type { LeadPurchaseStatus } from "@/generated/prisma/enums";
 
 export const dynamic = "force-dynamic";
 
+// Tarjeta «clicable» sin enlaces anidados: el nombre del lead es el enlace y su
+// ::after cubre toda la tarjeta. Lo que debe responder por separado (botones,
+// teléfono para copiar) se eleva con z-10; el contenedor no recibe clics, así el
+// espacio vacío entre botones sigue llevando a la ficha, y sus hijos sí.
+const ABOVE_CARD_LINK = "relative z-10 pointer-events-none [&>*]:pointer-events-auto";
+
 const FILTERS: { value: string; label: string; statuses?: LeadPurchaseStatus[] }[] = [
   { value: "", label: "Todos" },
   { value: "nuevos", label: "Nuevos", statuses: ["PURCHASED"] },
@@ -155,13 +161,20 @@ export default async function PurchasedLeadsPage({
                 isEligibleForRefundCategory(category, p, refundEligibleHours),
               );
               return (
-                <Card key={p.id} className="p-5">
+                <Card key={p.id} interactive className="relative p-5">
                   <div className="flex flex-wrap items-start justify-between gap-3">
                     <div>
                       <p className="text-xs text-muted-2">
                         LEAD #{p.id.slice(0, 8).toUpperCase()}
                       </p>
-                      <p className="font-semibold">{p.request.contactName}</p>
+                      <p className="font-semibold">
+                        <Link
+                          href={`/dashboard/agent/leads/purchased/${p.requestId}`}
+                          className="after:absolute after:inset-0 hover:underline"
+                        >
+                          {p.request.contactName}
+                        </Link>
+                      </p>
                       <p className="text-sm text-muted">
                         Solicitó información sobre:{" "}
                         {PROPERTY_TYPE_LABELS[p.request.propertyType]} en{" "}
@@ -179,7 +192,7 @@ export default async function PurchasedLeadsPage({
                     </Badge>
                   </div>
 
-                  <div className="mt-3 grid gap-1 text-sm text-muted sm:grid-cols-3">
+                  <div className={`mt-3 grid gap-1 text-sm text-muted sm:grid-cols-3 [&>*]:w-fit ${ABOVE_CARD_LINK}`}>
                     {p.contact.visible ? (
                       <>
                         <span>📞 {p.contact.phone}</span>
@@ -196,15 +209,30 @@ export default async function PurchasedLeadsPage({
                   </div>
 
                   {p.contactReleaseRequests[0] && ownContact && (
-                    <ContactReleaseRequestCard
-                      contactReleaseRequestId={p.contactReleaseRequests[0].id}
-                      buyerName={p.request.contactName}
-                      requestedAtLabel={formatDateTime(p.contactReleaseRequests[0].requestedAt)}
-                      own={ownContact}
-                    />
+                    <div className="relative z-10">
+                      <ContactReleaseRequestCard
+                        contactReleaseRequestId={p.contactReleaseRequests[0].id}
+                        buyerName={p.request.contactName}
+                        requestedAtLabel={formatDateTime(p.contactReleaseRequests[0].requestedAt)}
+                        own={ownContact}
+                      />
+                    </div>
                   )}
 
-                  <div className="mt-4 flex flex-wrap gap-2">
+                  <div className={`mt-4 flex flex-wrap gap-2 ${ABOVE_CARD_LINK}`}>
+                    <Link
+                      href={`/dashboard/agent/leads/purchased/${p.requestId}`}
+                      className={buttonClasses("primary", "sm")}
+                    >
+                      <MessageCircle size={14} />
+                      Ver conversación
+                      {!!unreadByLeadPurchase.get(p.id) && (
+                        <span className="rounded-control bg-white px-1.5 text-xs font-semibold text-accent">
+                          {unreadByLeadPurchase.get(p.id)}{" "}
+                          {unreadByLeadPurchase.get(p.id) === 1 ? "nuevo" : "nuevos"}
+                        </span>
+                      )}
+                    </Link>
                     {p.contact.visible ? (
                       <>
                         <WhatsAppButton
@@ -232,20 +260,6 @@ export default async function PurchasedLeadsPage({
                         </button>
                       </form>
                     )}
-                    <Link
-                      href={`/dashboard/agent/leads/purchased/${p.requestId}`}
-                      className={`${buttonClasses("secondary", "sm")} relative`}
-                    >
-                      Ver conversación
-                      {!!unreadByLeadPurchase.get(p.id) && (
-                        <span
-                          className="ml-1 flex items-center gap-1 rounded-control bg-accent/10 px-1.5 text-accent"
-                          aria-label={`${unreadByLeadPurchase.get(p.id)} mensajes sin leer`}
-                        >
-                          <MessageCircle size={12} /> {unreadByLeadPurchase.get(p.id)}
-                        </span>
-                      )}
-                    </Link>
                     {canRelease && <ReleaseLeadDialog leadPurchaseId={p.id} />}
                     {canRequestRefund && (
                       <RequestRefundDialog

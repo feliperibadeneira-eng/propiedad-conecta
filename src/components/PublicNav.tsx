@@ -13,6 +13,11 @@ export async function PublicNav() {
         : "/dashboard/buyer"
     : null;
 
+  // «Para agentes»: el agente va a su marketplace; quien no tiene cuenta de agente
+  // (sin sesión, comprador o administrador) va al registro de agentes. Antes todos
+  // iban al marketplace, que los devolvía a «Ingresar».
+  const agentHref = user?.role === "AGENT" ? "/dashboard/agent/leads" : "/agente/registro";
+
   return (
     <header className="border-b border-border bg-background-alt/80 backdrop-blur">
       <div className="mx-auto flex w-full max-w-6xl items-center justify-between px-4 py-4">
@@ -29,7 +34,7 @@ export async function PublicNav() {
           />
         </Link>
         <nav className="flex items-center gap-2">
-          <Link href="/dashboard/agent/leads" className="hidden text-sm text-muted hover:text-foreground sm:block">
+          <Link href={agentHref} className="hidden text-sm text-muted hover:text-foreground sm:block">
             Para agentes
           </Link>
           {dashboardHref ? (
