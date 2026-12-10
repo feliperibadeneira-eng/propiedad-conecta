@@ -1,3 +1,4 @@
+import { cache } from "react";
 import { cookies } from "next/headers";
 import { redirect } from "next/navigation";
 import { randomUUID } from "crypto";
@@ -62,7 +63,13 @@ export type CurrentUser = {
   agentPropertyTypes: PropertyType[] | null;
 };
 
-export async function getCurrentUser(): Promise<CurrentUser | null> {
+// Una visita a una página pregunta «quién eres» varias veces (la barra de
+// navegación, la guardia de rol, la propia página). `cache` de React guarda el
+// resultado solo durante esa visita: la primera llamada consulta la base y las
+// demás reutilizan la respuesta, sin ir a la base otra vez. No se comparte entre
+// visitas ni entre usuarios, así que cerrar sesión o cambiar de cuenta siempre
+// se ve en la visita siguiente.
+export const getCurrentUser = cache(async function getCurrentUser(): Promise<CurrentUser | null> {
   const jar = await cookies();
   const sessionId = jar.get(COOKIE_NAME)?.value;
   if (!sessionId) return null;
@@ -89,7 +96,7 @@ export async function getCurrentUser(): Promise<CurrentUser | null> {
     agentWorkAreas: user.agentProfile?.workAreas ?? null,
     agentPropertyTypes: user.agentProfile?.propertyTypes ?? null,
   };
-}
+});
 
 export async function requireRole(role: UserRole): Promise<CurrentUser> {
   const user = await getCurrentUser();
