@@ -7,8 +7,12 @@ import {
   releaseLead,
   requestRefund,
   revealBuyerContact,
+  approveContactReleaseRequest,
+  rejectContactReleaseRequest,
   PurchaseError,
 } from "@/lib/services/purchase";
+import { CONTACT_APPROVAL_NOTICE_VERSION } from "@/lib/services/contactAccess";
+import { approveContactReleaseSchema, contactReleaseIdSchema } from "@/lib/validators/contactRelease";
 import { PropertyShareError } from "@/lib/services/propertyShares";
 import { requestRefundSchema } from "@/lib/validators/refund";
 import {
@@ -56,6 +60,60 @@ export async function revealContactAction(
       agentProfileId: user.agentProfileId!,
       agentUserId: user.id,
       leadPurchaseId,
+    });
+  } catch (e) {
+    if (e instanceof PurchaseError) return { error: e.message };
+    throw e;
+  }
+  revalidatePath("/dashboard/agent/leads/purchased");
+  revalidatePath("/dashboard/agent/leads/purchased/[id]", "page");
+  return {};
+}
+
+export type ContactReleaseDecisionState = { error?: string };
+
+// El agente aprueba la solicitud de contacto externo del comprador y elige cuáles
+// de SUS medios comparte. Ver approveContactReleaseRequest: también deja ver al
+// agente el contacto del comprador y bloquea las devoluciones ordinarias.
+export async function approveContactReleaseAction(
+  contactReleaseRequestId: string,
+  _prev: ContactReleaseDecisionState,
+  formData: FormData,
+): Promise<ContactReleaseDecisionState> {
+  const user = await requireAgent();
+  const id = contactReleaseIdSchema.safeParse(contactReleaseRequestId);
+  const parsed = approveContactReleaseSchema.safeParse({ methods: formData.getAll("methods") });
+  if (!id.success) return { error: id.error.issues[0]?.message ?? "Datos inválidos." };
+  if (!parsed.success) return { error: parsed.error.issues[0]?.message ?? "Datos inválidos." };
+  try {
+    await approveContactReleaseRequest({
+      agentProfileId: user.agentProfileId!,
+      agentUserId: user.id,
+      contactReleaseRequestId: id.data,
+      methods: parsed.data.methods,
+      approvalNoticeVersion: CONTACT_APPROVAL_NOTICE_VERSION,
+    });
+  } catch (e) {
+    if (e instanceof PurchaseError) return { error: e.message };
+    throw e;
+  }
+  revalidatePath("/dashboard/agent/leads/purchased");
+  revalidatePath("/dashboard/agent/leads/purchased/[id]", "page");
+  return {};
+}
+
+export async function rejectContactReleaseAction(
+  contactReleaseRequestId: string,
+  _prev: ContactReleaseDecisionState,
+): Promise<ContactReleaseDecisionState> {
+  const user = await requireAgent();
+  const id = contactReleaseIdSchema.safeParse(contactReleaseRequestId);
+  if (!id.success) return { error: id.error.issues[0]?.message ?? "Datos inválidos." };
+  try {
+    await rejectContactReleaseRequest({
+      agentProfileId: user.agentProfileId!,
+      agentUserId: user.id,
+      contactReleaseRequestId: id.data,
     });
   } catch (e) {
     if (e instanceof PurchaseError) return { error: e.message };

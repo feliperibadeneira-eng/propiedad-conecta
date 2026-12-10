@@ -7,7 +7,10 @@ export type NotificationType =
   | "lead_purchased_agent"
   | "lead_reactivated"
   | "credit_purchase_approved"
-  | "credit_purchase_rejected";
+  | "credit_purchase_rejected"
+  | "contact_release_requested"
+  | "contact_release_approved"
+  | "contact_release_rejected";
 
 export async function notify(
   userId: string,

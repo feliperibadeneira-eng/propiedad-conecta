@@ -6,7 +6,14 @@ import {
   updateMaxAgents,
   setBuyerRequestStatus,
 } from "@/lib/services/requests";
-import { markBuyerOutcome, PurchaseError } from "@/lib/services/purchase";
+import {
+  markBuyerOutcome,
+  requestContactRelease,
+  cancelContactReleaseRequest,
+  PurchaseError,
+} from "@/lib/services/purchase";
+import { CONTACT_REQUEST_NOTICE_VERSION } from "@/lib/services/contactAccess";
+import { contactReleaseIdSchema } from "@/lib/validators/contactRelease";
 import { buyerOutcomeSchema } from "@/lib/validators/profile";
 import {
   sendTextMessageAsBuyer,
@@ -120,4 +127,54 @@ export async function pollConversationAction(leadPurchaseId: string, after: Mess
   const parsedLeadPurchaseId = pollLeadPurchaseIdSchema.parse(leadPurchaseId);
   const parsedAfter = pollCursorSchema.parse(after);
   return pollMessagesForBuyer(user.buyerProfileId!, user.id, parsedLeadPurchaseId, parsedAfter);
+}
+
+export type ExternalContactState = { error?: string };
+
+// El comprador pide que el agente comparta su contacto externo. No revela nada:
+// solo deja la solicitud pendiente (ver requestContactRelease). Es la única vía
+// para llegar al teléfono/WhatsApp/correo del agente.
+export async function requestExternalContactAction(
+  requestId: string,
+  leadPurchaseId: string,
+  _prev: ExternalContactState,
+): Promise<ExternalContactState> {
+  const user = await requireBuyer();
+  const id = contactReleaseIdSchema.safeParse(leadPurchaseId);
+  if (!id.success) return { error: id.error.issues[0]?.message ?? "Datos inválidos." };
+  try {
+    await requestContactRelease({
+      buyerProfileId: user.buyerProfileId!,
+      buyerUserId: user.id,
+      leadPurchaseId: id.data,
+      noticeVersion: CONTACT_REQUEST_NOTICE_VERSION,
+    });
+  } catch (e) {
+    if (e instanceof PurchaseError) return { error: e.message };
+    throw e;
+  }
+  revalidatePath(`/dashboard/buyer/solicitudes/${requestId}`);
+  return {};
+}
+
+export async function cancelExternalContactAction(
+  requestId: string,
+  contactReleaseRequestId: string,
+  _prev: ExternalContactState,
+): Promise<ExternalContactState> {
+  const user = await requireBuyer();
+  const id = contactReleaseIdSchema.safeParse(contactReleaseRequestId);
+  if (!id.success) return { error: id.error.issues[0]?.message ?? "Datos inválidos." };
+  try {
+    await cancelContactReleaseRequest({
+      buyerProfileId: user.buyerProfileId!,
+      buyerUserId: user.id,
+      contactReleaseRequestId: id.data,
+    });
+  } catch (e) {
+    if (e instanceof PurchaseError) return { error: e.message };
+    throw e;
+  }
+  revalidatePath(`/dashboard/buyer/solicitudes/${requestId}`);
+  return {};
 }
