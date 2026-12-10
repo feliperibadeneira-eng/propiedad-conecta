@@ -202,6 +202,13 @@ export default async function PurchasedLeadDetailPage({
           {canRelease && <ReleaseLeadDialog leadPurchaseId={purchase.id} />}
         </div>
 
+        <ChatPanel
+          leadPurchaseId={purchase.id}
+          currentUserId={user.id}
+          initialMessages={initialMessages}
+          chatClosed={chatClosed}
+        />
+
         <Card className="mt-6 p-6">
           <h2 className="font-semibold">Tus propiedades</h2>
           <p className="mt-1 text-sm text-muted">
@@ -243,13 +250,6 @@ export default async function PurchasedLeadDetailPage({
             </div>
           )}
         </Card>
-
-        <ChatPanel
-          leadPurchaseId={purchase.id}
-          currentUserId={user.id}
-          initialMessages={initialMessages}
-          chatClosed={chatClosed}
-        />
 
         <Card className="mt-6 p-6">
           <div className="flex items-center gap-2">
