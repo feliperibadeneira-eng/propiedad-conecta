@@ -670,6 +670,16 @@ rol `ADMIN`: eso no demuestra que puedas entrar con ella.
         trae «¿Ya tienes cuenta? Ingresa». Con sesión de agente, lleva al marketplace, y
         abrir `/agente/registro` redirige al marketplace.
 
+- [ ] Páginas de error en español (solo cambia la interfaz: no lleva migración ni
+      `deploy:authorize`):
+  - [ ] Abrir una dirección que no existe, por ejemplo `/esta-pagina-no-existe`: sale
+        «No encontramos esta página» con el logo y el botón «Volver al inicio» (ya no el
+        404 en inglés).
+  - [ ] La página de error («Algo salió mal», con «Intentar de nuevo» y un código) y la
+        de error general solo se pueden ver cuando algo falla de verdad: se probaron en
+        local y no hay una forma segura de provocarlas en producción. Si alguna vez
+        aparece un error real, comprobar que sale en español.
+
 ## Qué queda pendiente después de esto
 
 - **Pagos**: siguen siendo 100% manuales (revisión humana de comprobantes).
