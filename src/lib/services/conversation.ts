@@ -1,4 +1,5 @@
-import { prisma } from "@/lib/db";
+import { prisma, type Db } from "@/lib/db";
+import { logEvent } from "@/lib/services/analytics";
 import { shareProperty } from "@/lib/services/propertyShares";
 import { sharedTitlesForBuyerChat } from "@/lib/services/buyerSharedProperties";
 import { buildPropertySnapshot, PROPERTY_SNAPSHOT_SELECT, snapshotForStorage } from "@/lib/propertySnapshot";
@@ -387,6 +388,52 @@ async function mapGroupedCountsToLeadPurchaseId(
 
 // ---------- Enviar mensajes ----------
 
+// ---------- «Contactada» automática ----------
+//
+// El primer mensaje del agente en el chat (o compartir una propiedad con
+// «Enviar», que también deja un mensaje) es lo que pasa el lead de «Comprada» a
+// «Contactada». Ya no hay un botón «Contacté al lead»: la fecha `contactedAt` es la
+// del primer mensaje y de ahí cuenta el plazo de la devolución «no respondió».
+// Solo parte de «Comprada»: un segundo mensaje no mueve la fecha (no se puede
+// reiniciar el plazo escribiendo otra vez) y un lead que ya avanzó (el
+// comprador respondió, cita agendada, devuelto...) no retrocede. La condición
+// va dentro del UPDATE, así que dos mensajes simultáneos no lo marcan dos veces.
+// Va en la misma transacción que el mensaje: o quedan los dos o ninguno.
+async function markContactedByFirstAgentMessage(
+  tx: Db,
+  params: { leadPurchaseId: string; agentProfileId: string; agentUserId: string; at: Date },
+): Promise<void> {
+  const purchase = await tx.leadPurchase.findUnique({
+    where: { id: params.leadPurchaseId },
+    select: { requestId: true },
+  });
+  if (!purchase) return;
+  const cas = await tx.leadPurchase.updateMany({
+    where: { id: params.leadPurchaseId, agentId: params.agentProfileId, status: "PURCHASED" },
+    data: { status: "CONTACTED", contactedAt: params.at },
+  });
+  if (cas.count === 0) return;
+  await tx.leadStatusHistory.create({
+    data: {
+      requestId: purchase.requestId,
+      fromStatus: "PURCHASED",
+      toStatus: "CONTACTED",
+      reason: "Primer mensaje del agente",
+      changedByUserId: params.agentUserId,
+      leadPurchaseId: params.leadPurchaseId,
+    },
+  });
+  await logEvent(
+    "lead_contacted",
+    {
+      requestId: purchase.requestId,
+      agentId: params.agentProfileId,
+      metadata: { via: "first_message" },
+    },
+    tx,
+  );
+}
+
 export async function sendTextMessageAsAgent(params: {
   agentUserId: string;
   agentProfileId: string;
@@ -397,15 +444,24 @@ export async function sendTextMessageAsAgent(params: {
   await assertNotRateLimited(conversation.id, params.agentUserId);
   const body = parseTextBody(params.body);
 
-  return prisma.conversationMessage.create({
-    data: {
-      conversationId: conversation.id,
-      senderUserId: params.agentUserId,
-      type: "TEXT",
-      body,
-    },
-    include: { sender: { select: SENDER_SELECT } },
-    omit: PARTY_OMIT,
+  return prisma.$transaction(async (tx) => {
+    const message = await tx.conversationMessage.create({
+      data: {
+        conversationId: conversation.id,
+        senderUserId: params.agentUserId,
+        type: "TEXT",
+        body,
+      },
+      include: { sender: { select: SENDER_SELECT } },
+      omit: PARTY_OMIT,
+    });
+    await markContactedByFirstAgentMessage(tx, {
+      leadPurchaseId: params.leadPurchaseId,
+      agentProfileId: params.agentProfileId,
+      agentUserId: params.agentUserId,
+      at: message.createdAt,
+    });
+    return message;
   });
 }
 
@@ -510,7 +566,7 @@ export async function sendPropertyShareMessage(params: {
       where: { id: parsed.data.propertyId, agentId: params.agentProfileId },
       select: PROPERTY_SNAPSHOT_SELECT,
     });
-    return tx.conversationMessage.create({
+    const message = await tx.conversationMessage.create({
       data: {
         conversationId: conversation.id,
         senderUserId: params.agentUserId,
@@ -526,5 +582,12 @@ export async function sendPropertyShareMessage(params: {
       include,
       omit: PARTY_OMIT,
     });
+    await markContactedByFirstAgentMessage(tx, {
+      leadPurchaseId: params.leadPurchaseId,
+      agentProfileId: params.agentProfileId,
+      agentUserId: params.agentUserId,
+      at: message.createdAt,
+    });
+    return message;
   });
 }

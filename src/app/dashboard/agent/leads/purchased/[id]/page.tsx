@@ -24,7 +24,7 @@ import {
 import { agentToBuyerMessage } from "@/lib/whatsapp";
 import { OCCUPYING_STATUSES, MODIFIABLE_BY_LEGACY_ACTIONS } from "@/lib/services/constants";
 import { AGENT_NAV_LINKS } from "../../../nav";
-import { markContactedAction, markAppointmentAction } from "../actions";
+import { markAppointmentAction } from "../actions";
 import { SharePropertyButton } from "./SharePropertyButton";
 import { ReleaseLeadDialog } from "../ReleaseLeadDialog";
 import { RequestRefundDialog } from "../RequestRefundDialog";
@@ -174,13 +174,6 @@ export default async function PurchasedLeadDetailPage({
           ) : (
             purchase.contact.canReveal && <RevealContactDialog leadPurchaseId={purchase.id} />
           )}
-          {purchase.status === "PURCHASED" && (
-            <form action={markContactedAction.bind(null, purchase.id)}>
-              <button type="submit" className={buttonClasses("secondary", "sm")}>
-                Contacté al lead
-              </button>
-            </form>
-          )}
           {(purchase.status === "PURCHASED" ||
             purchase.status === "CONTACTED" ||
             purchase.status === "RESPONDED") && (
@@ -265,20 +258,19 @@ export default async function PurchasedLeadDetailPage({
                 <>
                   Podrás solicitar la devolución a partir del{" "}
                   {formatDateTime(refundWaitEndsAt(purchase.contactedAt, refundEligibleHours))} (
-                  {refundEligibleHours}h después de marcar &quot;Contacté al lead&quot;), si el usuario
-                  no responde.
+                  {refundEligibleHours}h después de tu primer mensaje), si el usuario no responde.
                 </>
               ) : (
                 <>
-                  Vas a poder solicitar la devolución {refundEligibleHours}h después de marcar
-                  &quot;Contacté al lead&quot;, si el usuario no responde.
+                  Vas a poder solicitar la devolución {refundEligibleHours}h después de tu primer
+                  mensaje, si el usuario no responde.
                 </>
               )}
             </p>
           ) : (
             <p className="mt-4 text-sm text-muted-2">
-              Marca &quot;Contacté al lead&quot; primero para habilitar la
-              devolución si el usuario no responde.
+              Escríbele al comprador por el chat: el plazo para pedir la devolución, si no
+              responde, cuenta desde tu primer mensaje.
             </p>
           )}
         </Card>

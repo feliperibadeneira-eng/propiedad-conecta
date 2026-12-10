@@ -3,7 +3,6 @@
 import { revalidatePath } from "next/cache";
 import { requireAgent } from "@/lib/auth";
 import {
-  markAgentContacted,
   markAppointmentScheduled,
   releaseLead,
   requestRefund,
@@ -21,20 +20,6 @@ import {
   type MessageCursor,
 } from "@/lib/services/conversation";
 import { pollLeadPurchaseIdSchema, pollCursorSchema } from "@/lib/validators/conversation";
-
-export async function markContactedAction(leadPurchaseId: string) {
-  const user = await requireAgent();
-  try {
-    await markAgentContacted(user.agentProfileId!, leadPurchaseId);
-  } catch (e) {
-    // El botón ya se gatea por status === "PURCHASED", así que esto solo
-    // puede pasar por una carrera genuina (ej. se pidió una devolución en
-    // otra pestaña justo antes de este click) — revalidar basta para que
-    // la UI se ponga al día, sin tirar un error sin capturar.
-    if (!(e instanceof PurchaseError)) throw e;
-  }
-  revalidatePath("/dashboard/agent/leads/purchased");
-}
 
 export async function markAppointmentAction(leadPurchaseId: string) {
   const user = await requireAgent();

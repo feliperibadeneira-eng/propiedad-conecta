@@ -875,3 +875,138 @@ test("listMessagesForBuyer lanza error si el comprador no es dueño del LeadPurc
     ConversationError,
   );
 });
+
+
+// ---------- «Contactada» automática con el primer mensaje del agente ----------
+
+test("el primer mensaje del agente pasa el lead a «Contactada», con la fecha de ese mensaje", async () => {
+  const { agentUser, agentProfile, purchase, request } = await makeLeadPurchase();
+  assert.equal(purchase.status, "PURCHASED");
+
+  const message = await sendTextMessageAsAgent({
+    agentUserId: agentUser.id,
+    agentProfileId: agentProfile.id,
+    leadPurchaseId: purchase.id,
+    body: "Hola, vi tu solicitud",
+  });
+
+  const after = await prisma.leadPurchase.findUniqueOrThrow({ where: { id: purchase.id } });
+  assert.equal(after.status, "CONTACTED");
+  assert.equal(after.contactedAt?.getTime(), message.createdAt.getTime());
+
+  const history = await prisma.leadStatusHistory.findMany({ where: { leadPurchaseId: purchase.id, toStatus: "CONTACTED" } });
+  assert.equal(history.length, 1);
+  assert.equal(history[0].fromStatus, "PURCHASED");
+  assert.equal(history[0].changedByUserId, agentUser.id);
+  assert.equal(history[0].reason, "Primer mensaje del agente");
+  const events = await prisma.analyticsEvent.findMany({ where: { requestId: request.id, type: "lead_contacted" } });
+  assert.equal(events.length, 1);
+  assert.deepEqual(events[0].metadata, { via: "first_message" });
+});
+
+test("un segundo mensaje no mueve la fecha: el plazo de la devolución no se reinicia escribiendo otra vez", async () => {
+  const { agentUser, agentProfile, purchase } = await makeLeadPurchase();
+  await sendTextMessageAsAgent({
+    agentUserId: agentUser.id,
+    agentProfileId: agentProfile.id,
+    leadPurchaseId: purchase.id,
+    body: "Primer mensaje",
+  });
+  const first = await prisma.leadPurchase.findUniqueOrThrow({ where: { id: purchase.id } });
+
+  await sendTextMessageAsAgent({
+    agentUserId: agentUser.id,
+    agentProfileId: agentProfile.id,
+    leadPurchaseId: purchase.id,
+    body: "Segundo mensaje",
+  });
+  const second = await prisma.leadPurchase.findUniqueOrThrow({ where: { id: purchase.id } });
+  assert.equal(second.contactedAt?.getTime(), first.contactedAt?.getTime());
+  assert.equal(await prisma.leadStatusHistory.count({ where: { leadPurchaseId: purchase.id, toStatus: "CONTACTED" } }), 1);
+});
+
+test("un mensaje del comprador no pasa el lead a «Contactada»", async () => {
+  const { buyerUser, buyerProfile, purchase } = await makeLeadPurchase();
+  await sendTextMessageAsBuyer({
+    buyerUserId: buyerUser.id,
+    buyerProfileId: buyerProfile.id,
+    leadPurchaseId: purchase.id,
+    body: "Hola, ¿quién eres?",
+  });
+  const after = await prisma.leadPurchase.findUniqueOrThrow({ where: { id: purchase.id } });
+  assert.equal(after.status, "PURCHASED");
+  assert.equal(after.contactedAt, null);
+});
+
+test("compartir una propiedad con «Enviar» también pasa el lead a «Contactada»", async () => {
+  const { agentUser, agentProfile, purchase } = await makeLeadPurchase();
+  const property = await makeProperty(agentProfile.id);
+  const message = await sendPropertyShareMessage({
+    agentUserId: agentUser.id,
+    agentProfileId: agentProfile.id,
+    leadPurchaseId: purchase.id,
+    propertyId: property.id,
+  });
+  const after = await prisma.leadPurchase.findUniqueOrThrow({ where: { id: purchase.id } });
+  assert.equal(after.status, "CONTACTED");
+  assert.equal(after.contactedAt?.getTime(), message.createdAt.getTime());
+});
+
+test("un lead que ya avanzó no retrocede a «Contactada» porque el agente escriba", async () => {
+  const { agentUser, agentProfile, purchase } = await makeLeadPurchase();
+  await prisma.leadPurchase.update({ where: { id: purchase.id }, data: { status: "RESPONDED" } });
+  await sendTextMessageAsAgent({
+    agentUserId: agentUser.id,
+    agentProfileId: agentProfile.id,
+    leadPurchaseId: purchase.id,
+    body: "Gracias por responder",
+  });
+  const after = await prisma.leadPurchase.findUniqueOrThrow({ where: { id: purchase.id } });
+  assert.equal(after.status, "RESPONDED");
+  assert.equal(after.contactedAt, null);
+});
+
+test("si el mensaje no se puede guardar, el lead no pasa a «Contactada»", async () => {
+  const { agentUser, agentProfile, purchase } = await makeLeadPurchase();
+  await assert.rejects(
+    sendTextMessageAsAgent({
+      agentUserId: agentUser.id,
+      agentProfileId: agentProfile.id,
+      leadPurchaseId: purchase.id,
+      body: "   ",
+    }),
+  );
+  const after = await prisma.leadPurchase.findUniqueOrThrow({ where: { id: purchase.id } });
+  assert.equal(after.status, "PURCHASED");
+});
+
+test("devolución «no respondió»: el plazo cuenta desde el primer mensaje del agente", async () => {
+  const { agentUser, agentProfile, purchase } = await makeLeadPurchase();
+  const refundParams = {
+    agentProfileId: agentProfile.id,
+    agentUserId: agentUser.id,
+    leadPurchaseId: purchase.id,
+    category: "NO_RESPONSE" as const,
+    reason: "El comprador no respondió",
+  };
+
+  // Sin escribirle al comprador todavía: no se puede.
+  await assert.rejects(requestRefund(refundParams), /Primero escríbele al comprador por el chat/);
+
+  const message = await sendTextMessageAsAgent({
+    agentUserId: agentUser.id,
+    agentProfileId: agentProfile.id,
+    leadPurchaseId: purchase.id,
+    body: "Hola, ¿sigues interesado?",
+  });
+  // Recién escribió: falta tiempo.
+  await assert.rejects(requestRefund(refundParams), /Todavía no pasaron las \d+ horas desde tu primer mensaje/);
+
+  // Pasado el plazo desde ese mensaje, ya se puede.
+  await prisma.leadPurchase.update({
+    where: { id: purchase.id },
+    data: { contactedAt: new Date(message.createdAt.getTime() - 49 * 60 * 60 * 1000) },
+  });
+  const refund = await requestRefund(refundParams);
+  assert.equal(refund.category, "NO_RESPONSE");
+});

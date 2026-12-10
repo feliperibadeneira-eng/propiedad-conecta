@@ -1,4 +1,4 @@
-import { prisma } from "@/lib/db";
+import { prisma, type Db } from "@/lib/db";
 import type { Prisma } from "@/generated/prisma/client";
 
 export type AnalyticsEventType =
@@ -30,8 +30,10 @@ export async function logEvent(
     agentId?: string;
     metadata?: Record<string, unknown>;
   } = {},
+  // Una transacción abierta, para registrar el evento junto con el cambio que lo origina.
+  db: Db = prisma,
 ): Promise<void> {
-  await prisma.analyticsEvent.create({
+  await db.analyticsEvent.create({
     data: {
       type,
       userId: data.userId,

@@ -9,7 +9,8 @@
 //  - Salvo PLATFORM_ERROR, si el agente ya compartió SU contacto con el comprador
 //    (externalContactRevealedAt) no puede pedir devolución.
 //  - NO_RESPONSE: el lead debe estar «Contactada» y haber pasado el plazo de
-//    horas desde que el agente pulsó «Contacté al lead» (contactedAt).
+//    horas desde su primer mensaje en el chat (contactedAt: el primer mensaje, o
+//    compartir una propiedad, pasa el lead a «Contactada» solo).
 //  - LEAD_QUALITY y PLATFORM_ERROR: cualquier estado activo, sin plazo.
 import type { LeadPurchaseStatus, RefundRequestCategory } from "@/generated/prisma/enums";
 import { MODIFIABLE_BY_LEGACY_ACTIONS } from "@/lib/services/constants";
@@ -25,8 +26,8 @@ export type RefundPurchaseState = {
 export type RefundBlock =
   // El agente ya compartió su propio contacto con el comprador.
   | { code: "OWN_CONTACT_SHARED" }
-  // «No respondió» pero el agente todavía no marcó «Contacté al lead».
-  | { code: "NOT_MARKED_CONTACTED" }
+  // «No respondió» pero el agente todavía no le escribió al comprador.
+  | { code: "NOT_CONTACTED_YET" }
   // El comprador marcó que sí lo contactaron (estado «Respondió»).
   | { code: "BUYER_CONFIRMED" }
   // «No respondió» con el lead en otro estado distinto de «Contactada».
@@ -54,7 +55,7 @@ export function refundBlock(
     return { code: "OWN_CONTACT_SHARED" };
   }
   if (category === "NO_RESPONSE") {
-    if (purchase.status === "PURCHASED") return { code: "NOT_MARKED_CONTACTED" };
+    if (purchase.status === "PURCHASED") return { code: "NOT_CONTACTED_YET" };
     if (purchase.status === "RESPONDED") return { code: "BUYER_CONFIRMED" };
     if (purchase.status !== "CONTACTED") {
       return { code: "STATUS_NOT_CONTACTED", status: purchase.status };
@@ -87,10 +88,10 @@ export function refundBlockMessage(block: RefundBlock, category: RefundRequestCa
         `Ya compartiste tu contacto con el comprador, así que la devolución por «${REFUND_CATEGORY_LABELS[category]}» ` +
         `ya no está disponible. Solo queda «${REFUND_CATEGORY_LABELS.PLATFORM_ERROR}».`
       );
-    case "NOT_MARKED_CONTACTED":
+    case "NOT_CONTACTED_YET":
       return (
-        "Primero marca «Contacté al lead»: la devolución porque el usuario no respondió " +
-        "se puede pedir cuando pasa el plazo desde que lo marcas."
+        "Primero escríbele al comprador por el chat: la devolución porque el usuario no respondió " +
+        "se puede pedir cuando pasa el plazo desde tu primer mensaje."
       );
     case "BUYER_CONFIRMED":
       return (
@@ -103,10 +104,10 @@ export function refundBlockMessage(block: RefundBlock, category: RefundRequestCa
         `«${statusLabel("CONTACTED")}». Ahora está «${statusLabel(block.status)}».`
       );
     case "NO_CONTACT_DATE":
-      return "No consta la fecha en que marcaste «Contacté al lead», así que no se puede calcular el plazo.";
+      return "No consta la fecha de tu primer mensaje, así que no se puede calcular el plazo.";
     case "WAIT":
       return (
-        `Todavía no pasaron las ${block.hours} horas desde que marcaste «Contacté al lead». ` +
+        `Todavía no pasaron las ${block.hours} horas desde tu primer mensaje al comprador. ` +
         `Podrás pedir la devolución a partir del ${formatDateTime(block.eligibleAt)}.`
       );
     case "NOT_ACTIVE":

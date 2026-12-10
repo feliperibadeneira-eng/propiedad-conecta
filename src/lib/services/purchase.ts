@@ -918,39 +918,6 @@ export async function releaseLead(
   });
 }
 
-export async function markAgentContacted(
-  agentProfileId: string,
-  leadPurchaseId: string,
-) {
-  const purchase = await prisma.leadPurchase.findUnique({
-    where: { id: leadPurchaseId },
-  });
-  if (!purchase || purchase.agentId !== agentProfileId) {
-    throw new PurchaseError("No autorizado.");
-  }
-  // Guarda nueva (ver auditoría de la Etapa 1): antes se podía marcar
-  // "contactado" sin ninguna condición de estado, incluido sobre un lead
-  // REFUND_REQUESTED/REFUNDED/CLOSED/RELEASED.
-  const cas = await prisma.leadPurchase.updateMany({
-    where: {
-      id: leadPurchaseId,
-      agentId: agentProfileId,
-      status: { in: MODIFIABLE_BY_LEGACY_ACTIONS },
-    },
-    data: { status: "CONTACTED", contactedAt: new Date() },
-  });
-  if (cas.count === 0) {
-    throw new PurchaseError("Este lead ya no está activo.");
-  }
-  await recordStatusChange(purchase.requestId, purchase.status, "CONTACTED", {
-    leadPurchaseId,
-  });
-  await logEvent("lead_contacted", {
-    requestId: purchase.requestId,
-    agentId: agentProfileId,
-  });
-}
-
 // Sección 7: el agente marca que agendó una cita/visita con el interesado.
 export async function markAppointmentScheduled(
   agentProfileId: string,

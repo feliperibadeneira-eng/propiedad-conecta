@@ -5,8 +5,9 @@ import { prisma } from "@/lib/db";
 export const SETTINGS = {
   maxAgentsDefault: { key: "max_agents_default", default: "3" },
   reactivationHours: { key: "reactivation_hours", default: "48" },
-  // Sección 7: horas mínimas desde que el agente marca "Contacté al lead"
-  // antes de poder pedir la devolución del crédito.
+  // Sección 7: horas mínimas desde el primer mensaje del agente al comprador
+  // (el lead pasa a «Contactada» con ese mensaje) antes de poder pedir la
+  // devolución del crédito por «no respondió».
   refundEligibleHours: { key: "refund_eligible_hours", default: "48" },
   // Horas que el teléfono/WhatsApp/email del comprador permanecen
   // protegidos tras la compra del lead (el chat funciona igual durante

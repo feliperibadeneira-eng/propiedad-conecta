@@ -489,6 +489,27 @@ rol `ADMIN`: eso no demuestra que puedas entrar con ella.
   - [ ] Abrir el caso no marca ningún mensaje como leído (el agente sigue viendo
         sus mensajes como no leídos por el comprador).
 
+- [ ] Sin botón «Contacté al lead»: el lead pasa a «Contactada» con el primer
+      mensaje del agente (no lleva migración; cambia la forma de empezar el plazo
+      de la devolución «no respondió», no el plazo). Con un agente de prueba y un
+      lead recién comprado:
+  - [ ] En «Mis leads» y en la ficha del lead ya no hay botón «Contacté al lead».
+        «Marcar cita agendada» sigue ahí.
+  - [ ] En la ficha, el texto de la garantía dice que escriba al comprador por el
+        chat (el plazo cuenta desde su primer mensaje).
+  - [ ] Pedir la devolución «El usuario no respondió» sin haber escrito: el
+        mensaje dice «Primero escríbele al comprador por el chat…».
+  - [ ] Enviar un mensaje de texto en el chat: el lead pasa a «Contactada»
+        (filtro «Contactados» de «Mis leads»). Enviar un segundo mensaje no
+        cambia nada.
+  - [ ] En otro lead, compartir una propiedad con «Enviar» también lo pasa a
+        «Contactada».
+  - [ ] Volver a pedir la devolución justo después: el mensaje dice «Todavía no
+        pasaron las 48 horas desde tu primer mensaje…» con la fecha exacta.
+  - [ ] Un mensaje del comprador no cambia el estado del lead.
+  - [ ] En el expediente del administrador, la línea de tiempo muestra «El lead
+        pasó a "Contactada"» junto al primer mensaje del agente.
+
 ## Qué queda pendiente después de esto
 
 - **Pagos**: siguen siendo 100% manuales (revisión humana de comprobantes).

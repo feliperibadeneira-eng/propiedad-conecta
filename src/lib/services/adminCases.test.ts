@@ -172,16 +172,6 @@ test("el administrador ve el caso completo: reclamo, partes, conversación, esta
   // milisegundo y el orden dejaría de ser determinista.
   await prisma.conversationMessage.update({ where: { id: first.id }, data: { createdAt: new Date(Date.now() - 60_000) } });
   await prisma.conversationMessage.update({ where: { id: second.id }, data: { createdAt: new Date(Date.now() - 30_000) } });
-  await prisma.leadStatusHistory.create({
-    data: {
-      requestId: c.request.id,
-      leadPurchaseId: c.purchase.id,
-      fromStatus: "PURCHASED",
-      toStatus: "CONTACTED",
-      reason: "El agente contactó al usuario",
-      changedByUserId: c.agentUser.id,
-    },
-  });
   await prisma.contactRevealEvent.create({
     data: {
       leadPurchaseId: c.purchase.id,
@@ -220,7 +210,7 @@ test("el administrador ve el caso completo: reclamo, partes, conversación, esta
   const contacted = data.statusHistory.find((h) => h.toStatus === "CONTACTED");
   assert.ok(contacted);
   assert.equal(contacted.changedBy?.id, c.agentUser.id);
-  assert.equal(contacted.reason, "El agente contactó al usuario");
+  assert.equal(contacted.reason, "Primer mensaje del agente", "el primer mensaje del agente pasó el lead a «Contactada» solo");
 
   assert.equal(data.contactReveals.length, 1);
   assert.equal(data.contactReveals[0].method, "PHONE");
