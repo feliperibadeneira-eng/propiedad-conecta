@@ -339,6 +339,9 @@ export async function listEvidenceForAgent(agentProfileId: string, leadPurchaseI
       category: true,
       status: true,
       requestedAt: true,
+      // La respuesta de administración: el agente debe poder entender la decisión.
+      decidedAt: true,
+      decisionReason: true,
       evidenceFiles: { orderBy: { createdAt: "asc" }, select: AGENT_EVIDENCE_SELECT },
     },
   });

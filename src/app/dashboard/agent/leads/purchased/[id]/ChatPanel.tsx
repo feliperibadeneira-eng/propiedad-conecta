@@ -1,6 +1,14 @@
 "use client";
 
-import { useActionState, useEffect, useMemo, useRef, useState, useTransition } from "react";
+import {
+  useActionState,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  useSyncExternalStore,
+  useTransition,
+} from "react";
 import {
   sendConversationTextMessageAction,
   listConversationMessagesAction,
@@ -24,11 +32,33 @@ type ConversationMessage = MessagesPage["messages"][number];
 
 const initialState: SendConversationMessageState = {};
 
+// Si el agente ya borró o usó el saludo sugerido de este lead (se guarda en el
+// navegador). Sin acceso al almacenamiento, se sugiere igual.
+function suggestionWasDismissed(key: string): boolean {
+  try {
+    return window.localStorage.getItem(key) !== null;
+  } catch {
+    return false;
+  }
+}
+
+function dismissSuggestion(key: string): void {
+  try {
+    window.localStorage.setItem(key, "1");
+  } catch {
+    // Nada que guardar.
+  }
+}
+
+// Lo descartado no cambia durante la visita: no hace falta suscribirse a nada.
+const noSubscription = () => () => {};
+
 export function ChatPanel({
   leadPurchaseId,
   currentUserId,
   initialMessages,
   chatClosed,
+  suggestedMessage = null,
 }: {
   leadPurchaseId: string;
   currentUserId: string;
@@ -36,6 +66,9 @@ export function ChatPanel({
   // Por qué el chat no acepta mensajes (devolución pendiente, lead terminado) o
   // null si está abierto. El sondeo lo mantiene al día.
   chatClosed: ChatClosedReason | null;
+  // Saludo para el primer mensaje: solo llega con la conversación vacía. Se escribe
+  // en la barra; el agente lo envía, lo cambia o lo borra.
+  suggestedMessage?: string | null;
 }) {
   const [closed, setClosed] = useChatClosed(chatClosed);
   // initialMessages llega en orden descendente (igual que listMessagesPage);
@@ -68,18 +101,40 @@ export function ChatPanel({
   const wasPending = useRef(false);
   const formRef = useRef<HTMLFormElement>(null);
   const listRef = useRef<HTMLDivElement>(null);
+  const textareaRef = useRef<HTMLTextAreaElement>(null);
   const [, startRefresh] = useTransition();
+  // El saludo sugerido se escribe una sola vez: si el agente lo borra (o ya envió
+  // algo), no vuelve a aparecer en este lead. `draft` es null mientras el agente no
+  // toca la caja: entonces se muestra la sugerencia (si no la descartó antes).
+  const suggestionKey = `pc-chat-sugerencia-${leadPurchaseId}`;
+  const suggestionDismissed = useSyncExternalStore(
+    noSubscription,
+    () => suggestionWasDismissed(suggestionKey),
+    () => false,
+  );
+  const [draft, setDraft] = useState<string | null>(null);
+  const value = draft ?? (suggestionDismissed ? "" : (suggestedMessage ?? ""));
+
+  // La caja crece con lo que se escribe, hasta un máximo.
+  useEffect(() => {
+    const el = textareaRef.current;
+    if (!el) return;
+    el.style.height = "auto";
+    el.style.height = `${el.scrollHeight + (el.offsetHeight - el.clientHeight)}px`;
+  }, [value]);
 
   useEffect(() => {
     if (wasPending.current && !pending && !state.error) {
-      formRef.current?.reset();
+      setDraft("");
+      dismissSuggestion(suggestionKey);
+      textareaRef.current?.focus();
       startRefresh(async () => {
         const page = await listConversationMessagesAction(leadPurchaseId);
         setMessages([...page.messages].reverse());
       });
     }
     wasPending.current = pending;
-  }, [pending, state, leadPurchaseId]);
+  }, [pending, state, leadPurchaseId, suggestionKey]);
 
   // Polling (fase 1 de tiempo real): este panel siempre está expandido
   // (ver auditoría), así que el polling corre mientras la página esté
@@ -170,13 +225,27 @@ export function ChatPanel({
             onSubmit={submitKeepingValues(formAction)}
             className="mt-4 flex items-start gap-2"
           >
-            <input
+            <textarea
+              ref={textareaRef}
               name="body"
+              value={value}
+              onChange={(e) => {
+                setDraft(e.target.value);
+                if (e.target.value.trim() === "") dismissSuggestion(suggestionKey);
+              }}
+              onKeyDown={(e) => {
+                // Enter envía; Shift+Enter hace un salto de línea.
+                if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {
+                  e.preventDefault();
+                  formRef.current?.requestSubmit();
+                }
+              }}
               placeholder="Escribe un mensaje..."
               required
+              rows={1}
               maxLength={2000}
               disabled={pending}
-              className={inputBase}
+              className={`${inputBase} max-h-40 resize-none overflow-y-auto`}
             />
             <Button type="submit" disabled={pending}>
               {pending ? "Enviando..." : "Enviar"}

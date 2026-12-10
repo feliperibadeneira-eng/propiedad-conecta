@@ -12,6 +12,7 @@ import { Card } from "@/components/ui/Card";
 import { Badge } from "@/components/ui/Badge";
 import { buttonClasses } from "@/components/ui/Button";
 import { WhatsAppButton } from "@/components/WhatsAppButton";
+import { RefundDecisionNote } from "@/components/RefundDecisionNote";
 import { formatDate, formatDateTime } from "@/lib/format";
 import {
   PROPERTY_TYPE_LABELS,
@@ -191,6 +192,14 @@ export default async function PurchasedLeadsPage({
                       {LEAD_PURCHASE_STATUS_LABELS[p.status]}
                     </Badge>
                   </div>
+
+                  {p.status !== "REFUND_REQUESTED" && p.refundRequests[0] && (
+                    <RefundDecisionNote
+                      status={p.refundRequests[0].status}
+                      decidedAt={p.refundRequests[0].decidedAt}
+                      decisionReason={p.refundRequests[0].decisionReason}
+                    />
+                  )}
 
                   <div className={`mt-3 grid gap-1 text-sm text-muted sm:grid-cols-3 [&>*]:w-fit ${ABOVE_CARD_LINK}`}>
                     {p.contact.visible ? (

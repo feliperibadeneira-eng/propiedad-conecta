@@ -245,6 +245,12 @@ export async function getPurchasedLeadsForAgent(agentProfileId: string) {
       exchange: true,
       contactReveals: CONTACT_REVEALS_SELECT,
       contactReleaseRequests: PENDING_CONTACT_REQUEST_SELECT,
+      // La última devolución, para mostrar la respuesta de administración en la tarjeta.
+      refundRequests: {
+        orderBy: { requestedAt: "desc" },
+        take: 1,
+        select: { status: true, decidedAt: true, decisionReason: true },
+      },
     },
     orderBy: { purchasedAt: "desc" },
   });

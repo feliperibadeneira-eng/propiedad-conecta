@@ -212,6 +212,11 @@ export default async function AdminRefundsPage() {
                       {r.audit?.completedAt ? formatDate(r.audit.completedAt) : "—"}
                       {r.audit?.completedBy ? ` por ${r.audit.completedBy.name}` : ""}
                     </p>
+                    <p className="text-xs text-muted-2">
+                      El agente verá el motivo de tu decisión para entender por qué se aprobó o se
+                      rechazó. Escríbelo con claridad y sin datos internos: las notas internas van en
+                      la auditoría.
+                    </p>
                     <div className="flex flex-wrap gap-3">
                       <form
                         action={approveRefundAction.bind(null, r.id)}
@@ -222,7 +227,7 @@ export default async function AdminRefundsPage() {
                           required
                           maxLength={1000}
                           rows={1}
-                          placeholder="Motivo de la decisión"
+                          placeholder="Motivo de la decisión (lo verá el agente)"
                           className={`${inputBase} flex-1`}
                         />
                         <button type="submit" className={buttonClasses("primary", "sm")}>
@@ -239,7 +244,7 @@ export default async function AdminRefundsPage() {
                           required
                           maxLength={1000}
                           rows={1}
-                          placeholder="Motivo de la decisión"
+                          placeholder="Motivo de la decisión (lo verá el agente)"
                           className={`${inputBase} flex-1`}
                         />
                         <button type="submit" className={buttonClasses("secondary", "sm")}>

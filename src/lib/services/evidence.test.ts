@@ -33,6 +33,7 @@ import {
   UPLOAD_RESERVATION_MS,
 } from "./evidence";
 import { listRefundRequests } from "./admin";
+import { getPurchasedLeadsForAgent } from "./leads";
 import { countPendingAppeals } from "./appealsGuard";
 
 const RUN = Date.now().toString(36);
@@ -334,6 +335,56 @@ test("otro agente y el comprador no pueden descargar la evidencia", async () => 
     await assert.rejects(openEvidenceForDownload(viewer, id, storage), status(404));
   }
   await assert.rejects(openEvidenceForDownload(asAdmin(c), "no-existe", storage), status(404));
+});
+
+test("el agente ve la respuesta de administración a su devolución, y nadie más", async () => {
+  const c = await makeCase();
+
+  // Pendiente: todavía no hay decisión que mostrar.
+  const [pending] = await listEvidenceForAgent(c.agent.profile.id, c.purchase.id);
+  assert.equal(pending.status, "PENDING");
+  assert.equal(pending.decisionReason, null);
+  assert.equal(pending.decidedAt, null);
+
+  await resolveCase(c); // aprueba con el motivo «Verificado»
+  const [approved] = await listEvidenceForAgent(c.agent.profile.id, c.purchase.id);
+  assert.equal(approved.status, "APPROVED");
+  assert.equal(approved.decisionReason, "Verificado");
+  assert.ok(approved.decidedAt instanceof Date);
+
+  // La tarjeta de «Mis leads» también la recibe (la última devolución del lead).
+  const mine = (await getPurchasedLeadsForAgent(c.agent.profile.id)).find((p) => p.id === c.purchase.id)!;
+  assert.equal(mine.refundRequests.length, 1);
+  assert.equal(mine.refundRequests[0].decisionReason, "Verificado");
+
+  // Otro agente no ve nada de este caso.
+  const other = await makeAgent();
+  assert.deepEqual(await listEvidenceForAgent(other.profile.id, c.purchase.id), []);
+  assert.deepEqual(await getPurchasedLeadsForAgent(other.profile.id), []);
+});
+
+test("un rechazo también muestra su motivo al agente", async () => {
+  const c = await makeCase();
+  await updateRefundAuditChecklist({
+    refundRequestId: c.refund.id,
+    patch: {
+      reviewedClaimInfo: true,
+      reviewedOriginalRequest: true,
+      reviewedConversation: true,
+      reviewedOperationHistory: true,
+      reviewedContactReveal: true,
+      reviewedPaymentAndCredits: true,
+    },
+  });
+  await completeRefundAudit({ refundRequestId: c.refund.id, adminUserId: c.admin.id });
+  await rejectRefund({
+    adminUserId: c.admin.id,
+    refundRequestId: c.refund.id,
+    decisionReason: "El comprador sí respondió el mismo día.",
+  });
+  const [rejected] = await listEvidenceForAgent(c.agent.profile.id, c.purchase.id);
+  assert.equal(rejected.status, "REJECTED");
+  assert.equal(rejected.decisionReason, "El comprador sí respondió el mismo día.");
 });
 
 test("las listas nunca exponen la clave de almacenamiento", async () => {
