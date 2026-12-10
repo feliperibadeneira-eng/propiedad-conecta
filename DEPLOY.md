@@ -522,6 +522,21 @@ rol `ADMIN`: eso no demuestra que puedas entrar con ella.
   - [ ] Burbujas del chat, etiquetas de estado y avisos de error: redondeados.
   - [ ] Nada de lo anterior cambió de tamaño ni de lugar.
 
+- [ ] Pantalla de carga al hacer clic en el panel del agente y del comprador (solo
+      cambia lo que se ve mientras se espera: no lleva migración ni cambia
+      ninguna regla). Con un agente y un comprador de prueba, hacer clic en cada
+      enlace del menú y en cada ficha:
+  - [ ] Agente: Marketplace → Mis propiedades → Créditos → Mi perfil → Mis leads.
+        Al hacer clic la dirección cambia y aparecen los bloques grises de
+        inmediato, sin quedarse la pantalla anterior quieta.
+  - [ ] Agente: de «Mis leads» a la ficha de un lead, y de «Mis propiedades» a
+        una propiedad y a «Nueva propiedad»: lo mismo.
+  - [ ] Comprador: de «Mis solicitudes» a una solicitud: lo mismo.
+  - [ ] Administrador: de «Devoluciones» al detalle de un caso: lo mismo (antes
+        la lista se quedaba quieta).
+  - [ ] Al terminar de cargar, la página real reemplaza los bloques grises sin
+        que nada salte de lugar.
+
 ## Qué queda pendiente después de esto
 
 - **Pagos**: siguen siendo 100% manuales (revisión humana de comprobantes).

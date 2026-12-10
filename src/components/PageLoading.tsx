@@ -2,6 +2,13 @@
 // mientras el servidor termina de armar la página nueva, así que al hacer clic
 // algo cambia de inmediato en vez de quedarse la pantalla vieja congelada.
 // Es solo una forma (barra de arriba y bloques grises): no consulta nada.
+//
+// Regla: Next.js solo la muestra cuando cambia la ruta HIJA directa de la
+// carpeta donde está el `loading.tsx`. Por eso hace falta uno en cada carpeta
+// que tiene rutas hijas (agent, agent/leads, admin/devoluciones…); con uno solo
+// en `dashboard/`, moverse dentro de «agent» dejaba la pantalla vieja quieta.
+// `src/lib/loadingBoundaries.test.ts` falla si se crea una carpeta con rutas
+// hijas sin su `loading.tsx`.
 export function PageLoading() {
   return (
     <div role="status" aria-busy="true" aria-live="polite" className="flex flex-1 flex-col">
