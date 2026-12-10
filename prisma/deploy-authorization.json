@@ -3,9 +3,9 @@
   "target": "sha256:49f8dd1c835dbfa4a97e3ceab4c60c8b69509391f96adf389ed9d0e07fa92250",
   "projectId": "prj_jO9LywaYzaL3nDbPeynDiaiE5Gqm",
   "migrations": {
-    "20261209171854_add_message_property_snapshot": "sha256:73a71ead2619186477c576258cf3e78a6d51d55b4a71fbc97b2e50f17ae88d4c"
+    "20261209233752_add_property_image_retired_at": "sha256:48492345c29233f0ab67f596cabf3eef03de5aa405b0fa755c7544b91f47c6fa"
   },
-  "issuedAt": "2026-12-09T21:07:45.951Z",
-  "expiresAt": "2026-12-12T21:07:45.951Z",
-  "signature": "15hyGq7TzWfROKQsXIdcDAx42pZJWlwSx4D++zX38w0MvQIbJ9HIf52p9I8voAUkCxx74Y4if6mNPOi1i8d8Cw=="
+  "issuedAt": "2026-12-10T00:09:03.505Z",
+  "expiresAt": "2026-12-13T00:09:03.505Z",
+  "signature": "4IAI4JFEWzwEulcK1XKDpvVp9V90r9KPns9prhCNfKT0xm9sdxA6Thw2NYxvPbgPbGNb5j690n0T9yQXvocOCA=="
 }
