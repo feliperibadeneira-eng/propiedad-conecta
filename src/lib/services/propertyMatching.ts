@@ -1,4 +1,6 @@
 import { prisma } from "@/lib/db";
+import { getUnlockCost } from "@/lib/services/credits";
+import { OCCUPYING_STATUSES } from "@/lib/services/constants";
 import type { OperationType, PropertyType, RequestStatus } from "@/generated/prisma/enums";
 
 // Matching inicial Property (oferta) <-> PropertyRequest (demanda).
@@ -204,6 +206,114 @@ export function propertyMatchLabel(score: number): string {
   return "Bajo";
 }
 
+// ---------- Por qué coincide (para mostrarle al agente, en lenguaje simple) ----------
+//
+// Cada razón sale de los mismos factores que suman el puntaje, así que lo que se lee
+// («Dentro del presupuesto») siempre cuadra con los puntos.
+export type MatchReasonTone = "good" | "partial" | "bad";
+export type MatchReason = { key: string; tone: MatchReasonTone; text: string };
+
+function toneOf(score: number, weight: number): MatchReasonTone {
+  if (score >= weight) return "good";
+  if (score <= 0) return "bad";
+  return "partial";
+}
+
+function plural(n: number, one: string, many: string): string {
+  return `${n} ${n === 1 ? one : many}`;
+}
+
+function roomReason(
+  key: string,
+  propertyValue: number | null,
+  requestedMinimum: number | null,
+  weight: number,
+  words: { one: string; many: string; the: string; has: string },
+): MatchReason | null {
+  if (requestedMinimum == null) return null;
+  const tone = toneOf(scoreRoomCount(propertyValue, requestedMinimum, weight), weight);
+  const value = propertyValue ?? 0;
+  if (tone === "good") {
+    return { key, tone, text: `${words.has} que pide (${requestedMinimum} o más)` };
+  }
+  const missing = requestedMinimum - value;
+  return {
+    key,
+    tone,
+    text:
+      propertyValue == null
+        ? `Tu propiedad no indica ${words.the}; pide ${requestedMinimum}`
+        : `A tu propiedad ${missing === 1 ? "le falta" : "le faltan"} ${plural(missing, words.one, words.many)} (pide ${requestedMinimum})`,
+  };
+}
+
+// Lista ordenada de razones; vacía si la propiedad no pasa los filtros duros
+// (operación, tipo y ciudad), porque entonces no hay nada que comparar.
+export function explainPropertyMatch(
+  property: PropertyForMatching,
+  request: RequestForMatching,
+): MatchReason[] {
+  if (!passesHardGates(property, request)) return [];
+  const reasons: MatchReason[] = [];
+
+  const price = Number(property.price);
+  const priceMax = Number(request.priceMax);
+  const priceTone = toneOf(scorePrice(price, priceMax), PROPERTY_MATCH_WEIGHTS.price);
+  reasons.push({
+    key: "price",
+    tone: priceTone,
+    text:
+      priceTone === "good"
+        ? "Dentro de su presupuesto"
+        : `${Math.round(((price - priceMax) / priceMax) * 100)}% sobre su presupuesto máximo`,
+  });
+
+  const sectorTone = toneOf(scoreSector(property.sector, request.sector), PROPERTY_MATCH_WEIGHTS.sector);
+  reasons.push({
+    key: "sector",
+    tone: sectorTone,
+    text:
+      sectorTone === "good"
+        ? "Mismo sector"
+        : !property.sector || !request.sector
+          ? "Sector sin confirmar"
+          : `Otro sector (pide ${request.sector})`,
+  });
+
+  const bedrooms = roomReason("bedrooms", property.bedrooms, request.bedrooms, PROPERTY_MATCH_WEIGHTS.bedrooms, {
+    one: "habitación",
+    many: "habitaciones",
+    the: "las habitaciones",
+    has: "Tiene las habitaciones",
+  });
+  if (bedrooms) reasons.push(bedrooms);
+
+  if (request.minSquareMeters != null) {
+    const tone = toneOf(
+      scoreSquareMeters(property.squareMeters, request.minSquareMeters),
+      PROPERTY_MATCH_WEIGHTS.squareMeters,
+    );
+    reasons.push({
+      key: "squareMeters",
+      tone,
+      text:
+        tone === "good"
+          ? `Cumple los m² que pide (${request.minSquareMeters} m² o más)`
+          : `Faltan ${request.minSquareMeters - property.squareMeters} m² para el mínimo que pide (${request.minSquareMeters} m²)`,
+    });
+  }
+
+  const bathrooms = roomReason("bathrooms", property.bathrooms, request.bathrooms, PROPERTY_MATCH_WEIGHTS.bathrooms, {
+    one: "baño",
+    many: "baños",
+    the: "los baños",
+    has: "Tiene los baños",
+  });
+  if (bathrooms) reasons.push(bathrooms);
+
+  return reasons;
+}
+
 // Solicitudes activas potencialmente compatibles con UNA propiedad del
 // agente autenticado. Ownership verificado acá mismo (no confía en que el
 // caller ya lo haya hecho) — mismo patrón que cada función de
@@ -228,6 +338,9 @@ export async function listCompatibleRequestsForProperty(
       operationType: property.operationType,
       propertyType: property.propertyType,
       ciudad: { equals: property.ciudad, mode: "insensitive" },
+      // Las que este agente ya desbloqueó no se le vuelven a ofrecer (igual que en el
+      // marketplace): están en «Mis leads».
+      purchases: { none: { agentId: agentProfileId } },
     },
     select: {
       id: true,
@@ -243,15 +356,23 @@ export async function listCompatibleRequestsForProperty(
       minSquareMeters: true,
       status: true,
       createdAt: true,
+      maxAgents: true,
+      // Solo para contar los cupos ocupados: no se devuelve.
+      purchases: { select: { status: true } },
       // contactName / contactPhone / contactEmail deliberadamente omitidos.
     },
   });
 
   return requests
-    .map((request) => ({
+    .map(({ purchases, ...request }) => ({
       ...request,
       matchScore: calculatePropertyMatchScore(property, request),
+      reasons: explainPropertyMatch(property, request),
+      unlockCost: getUnlockCost(request.operationType),
+      availableSlots:
+        request.maxAgents - purchases.filter((p) => OCCUPYING_STATUSES.includes(p.status)).length,
     }))
-    .filter((r) => r.matchScore >= PROPERTY_MATCH_THRESHOLD)
+    // Sin cupo libre no se puede desbloquear: no tiene sentido ofrecerla.
+    .filter((r) => r.availableSlots > 0 && r.matchScore >= PROPERTY_MATCH_THRESHOLD)
     .sort((a, b) => b.matchScore - a.matchScore);
 }

@@ -9,10 +9,12 @@ import assert from "node:assert/strict";
 import { prisma } from "../db";
 import { hashPassword } from "../password";
 import { createProperty } from "./properties";
+import { purchaseWithCredits } from "./purchase";
 import {
   PROPERTY_MATCH_WEIGHTS,
   PROPERTY_MATCH_THRESHOLD,
   calculatePropertyMatchScore,
+  explainPropertyMatch,
   propertyMatchLabel,
   listCompatibleRequestsForProperty,
   type PropertyForMatching,
@@ -301,9 +303,112 @@ test("propertyMatchLabel refleja las bandas configuradas", () => {
   assert.equal(propertyMatchLabel(10), "Bajo");
 });
 
+// ---------- Por qué coincide (razones en lenguaje simple) ----------
+
+const reasonOf = (reasons: ReturnType<typeof explainPropertyMatch>, key: string) =>
+  reasons.find((r) => r.key === key);
+
+test("una propiedad que cumple todo: todas las razones son buenas y el puntaje es 100", () => {
+  const property = baseProperty({ price: 200000, bedrooms: 3, bathrooms: 2, squareMeters: 120 });
+  const request = baseRequest();
+  const reasons = explainPropertyMatch(property, request);
+  assert.deepEqual(
+    reasons.map((r) => r.key),
+    ["price", "sector", "bedrooms", "squareMeters", "bathrooms"],
+  );
+  assert.ok(reasons.every((r) => r.tone === "good"));
+  assert.equal(reasonOf(reasons, "price")!.text, "Dentro de su presupuesto");
+  assert.equal(reasonOf(reasons, "sector")!.text, "Mismo sector");
+  assert.equal(reasonOf(reasons, "bedrooms")!.text, "Tiene las habitaciones que pide (3 o más)");
+  assert.equal(reasonOf(reasons, "bathrooms")!.text, "Tiene los baños que pide (2 o más)");
+  assert.equal(calculatePropertyMatchScore(property, request), 100);
+});
+
+test("un precio algo por encima del presupuesto es una coincidencia parcial; muy por encima, no coincide", () => {
+  const request = baseRequest({ priceMax: 250000 });
+  const mild = reasonOf(explainPropertyMatch(baseProperty({ price: 262500 }), request), "price")!;
+  assert.equal(mild.tone, "partial");
+  assert.equal(mild.text, "5% sobre su presupuesto máximo");
+  const far = reasonOf(explainPropertyMatch(baseProperty({ price: 400000 }), request), "price")!;
+  assert.equal(far.tone, "bad");
+  assert.equal(far.text, "60% sobre su presupuesto máximo");
+});
+
+test("el sector: distinto es parcial y dice cuál pide; sin dato se dice que está sin confirmar", () => {
+  const request = baseRequest({ sector: "La Carolina" });
+  const other = reasonOf(explainPropertyMatch(baseProperty({ sector: "Cumbayá" }), request), "sector")!;
+  assert.equal(other.tone, "partial");
+  assert.equal(other.text, "Otro sector (pide La Carolina)");
+  const unknown = reasonOf(explainPropertyMatch(baseProperty({ sector: null }), request), "sector")!;
+  assert.equal(unknown.tone, "partial");
+  assert.equal(unknown.text, "Sector sin confirmar");
+  const noRequestSector = reasonOf(
+    explainPropertyMatch(baseProperty(), baseRequest({ sector: null })),
+    "sector",
+  )!;
+  assert.equal(noRequestSector.text, "Sector sin confirmar");
+});
+
+test("habitaciones y baños: falta uno es parcial, faltan más no coincide, y sin dato se dice", () => {
+  const request = baseRequest({ bedrooms: 3, bathrooms: 2 });
+  const one = explainPropertyMatch(baseProperty({ bedrooms: 2, bathrooms: 1 }), request);
+  assert.deepEqual(
+    [reasonOf(one, "bedrooms")!.tone, reasonOf(one, "bedrooms")!.text],
+    ["partial", "A tu propiedad le falta 1 habitación (pide 3)"],
+  );
+  assert.deepEqual(
+    [reasonOf(one, "bathrooms")!.tone, reasonOf(one, "bathrooms")!.text],
+    ["partial", "A tu propiedad le falta 1 baño (pide 2)"],
+  );
+  const many = explainPropertyMatch(baseProperty({ bedrooms: 1 }), request);
+  assert.deepEqual(
+    [reasonOf(many, "bedrooms")!.tone, reasonOf(many, "bedrooms")!.text],
+    ["bad", "A tu propiedad le faltan 2 habitaciones (pide 3)"],
+  );
+  const unknown = explainPropertyMatch(baseProperty({ bedrooms: null, bathrooms: null }), request);
+  assert.equal(reasonOf(unknown, "bedrooms")!.text, "Tu propiedad no indica las habitaciones; pide 3");
+  assert.equal(reasonOf(unknown, "bathrooms")!.text, "Tu propiedad no indica los baños; pide 2");
+});
+
+test("metros cuadrados: cerca del mínimo es parcial y lejos no coincide, con la cifra que falta", () => {
+  const request = baseRequest({ minSquareMeters: 100 });
+  const close = reasonOf(explainPropertyMatch(baseProperty({ squareMeters: 95 }), request), "squareMeters")!;
+  assert.equal(close.tone, "partial");
+  assert.equal(close.text, "Faltan 5 m² para el mínimo que pide (100 m²)");
+  const far = reasonOf(explainPropertyMatch(baseProperty({ squareMeters: 50 }), request), "squareMeters")!;
+  assert.equal(far.tone, "bad");
+  assert.equal(far.text, "Faltan 50 m² para el mínimo que pide (100 m²)");
+  const ok = reasonOf(explainPropertyMatch(baseProperty({ squareMeters: 100 }), request), "squareMeters")!;
+  assert.equal(ok.text, "Cumple los m² que pide (100 m² o más)");
+});
+
+test("lo que la solicitud no pide no genera razón", () => {
+  const request = baseRequest({ bedrooms: null, bathrooms: null, minSquareMeters: null });
+  const keys = explainPropertyMatch(baseProperty(), request).map((r) => r.key);
+  assert.deepEqual(keys, ["price", "sector"]);
+});
+
+test("si no pasa los filtros duros (operación, tipo o ciudad) no hay razones que dar", () => {
+  assert.deepEqual(explainPropertyMatch(baseProperty({ ciudad: "Guayaquil" }), baseRequest()), []);
+  assert.deepEqual(explainPropertyMatch(baseProperty({ operationType: "ALQUILAR" }), baseRequest()), []);
+  assert.deepEqual(explainPropertyMatch(baseProperty({ propertyType: "CASA" }), baseRequest()), []);
+});
+
+test("el tono de cada razón sigue al puntaje: si el precio es bueno suma sus 35 puntos, si no coincide, ninguno", () => {
+  const request = baseRequest({ priceMax: 250000 });
+  const good = baseProperty({ price: 250000 });
+  const bad = baseProperty({ price: 400000 });
+  assert.equal(reasonOf(explainPropertyMatch(good, request), "price")!.tone, "good");
+  assert.equal(reasonOf(explainPropertyMatch(bad, request), "price")!.tone, "bad");
+  assert.equal(
+    calculatePropertyMatchScore(good, request) - calculatePropertyMatchScore(bad, request),
+    PROPERTY_MATCH_WEIGHTS.price,
+  );
+});
+
 // ---------- Capa de servicio (Postgres real) ----------
 
-async function makeAgent() {
+async function makeAgent(creditsBalance = 0) {
   const user = await prisma.user.create({
     data: {
       email: `test-propmatch-agent-${RUN_ID}-${createdUserIds.length}@test.local`,
@@ -314,7 +419,7 @@ async function makeAgent() {
     },
   });
   createdUserIds.push(user.id);
-  const profile = await prisma.agentProfile.create({ data: { userId: user.id } });
+  const profile = await prisma.agentProfile.create({ data: { userId: user.id, creditsBalance } });
   return { user, profile };
 }
 
@@ -507,4 +612,77 @@ test("el resultado nunca incluye contactName, contactPhone ni contactEmail", asy
   assert.ok(!("contactName" in match!));
   assert.ok(!("contactPhone" in match!));
   assert.ok(!("contactEmail" in match!));
+});
+
+// ---------- Solicitudes ya compradas o sin cupo ----------
+
+const buy = (agent: Awaited<ReturnType<typeof makeAgent>>, requestId: string) =>
+  purchaseWithCredits({
+    agentUserId: agent.user.id,
+    agentProfileId: agent.profile.id,
+    requestId,
+  });
+
+test("una solicitud que el agente ya desbloqueó deja de aparecerle en compatibles; a otro agente sí", async () => {
+  const mine = await makeAgent(100);
+  const other = await makeAgent(100);
+  const myProperty = await makeMatchingProperty(mine.profile.id);
+  const otherProperty = await makeMatchingProperty(other.profile.id);
+  const { request } = await makeBuyerWithRequest();
+
+  assert.ok((await listCompatibleRequestsForProperty(mine.profile.id, myProperty.id)).some((r) => r.id === request.id));
+  await buy(mine, request.id);
+
+  assert.ok(
+    !(await listCompatibleRequestsForProperty(mine.profile.id, myProperty.id)).some((r) => r.id === request.id),
+    "ya la desbloqueó: no se le ofrece otra vez",
+  );
+  assert.ok(
+    (await listCompatibleRequestsForProperty(other.profile.id, otherProperty.id)).some((r) => r.id === request.id),
+    "a otro agente le sigue apareciendo",
+  );
+});
+
+test("una solicitud sin cupos libres no aparece; con cupos libres dice cuántos quedan", async () => {
+  const [a1, a2, a3, watcher] = [await makeAgent(100), await makeAgent(100), await makeAgent(100), await makeAgent(100)];
+  const property = await makeMatchingProperty(watcher.profile.id);
+  const { request } = await makeBuyerWithRequest(); // maxAgents = 3
+
+  const find = async () =>
+    (await listCompatibleRequestsForProperty(watcher.profile.id, property.id)).find((r) => r.id === request.id);
+  assert.equal((await find())!.availableSlots, 3);
+  assert.equal((await find())!.maxAgents, 3);
+
+  await buy(a1, request.id);
+  await buy(a2, request.id);
+  assert.equal((await find())!.availableSlots, 1);
+
+  await buy(a3, request.id);
+  assert.equal(await find(), undefined, "sin cupos libres ya no se ofrece");
+});
+
+test("cada solicitud trae el costo de desbloqueo según su operación", async () => {
+  const agent = await makeAgent();
+  const buyProperty = await makeMatchingProperty(agent.profile.id, { ciudad: `Ciudadcosto${RUN_ID}` });
+  const rentProperty = await makeMatchingProperty(agent.profile.id, {
+    ciudad: `Ciudadcosto${RUN_ID}`,
+    operationType: "ALQUILAR",
+  });
+  const { request: buying } = await makeBuyerWithRequest({ ciudad: `Ciudadcosto${RUN_ID}` });
+  const { request: renting } = await makeBuyerWithRequest({ ciudad: `Ciudadcosto${RUN_ID}`, operationType: "ALQUILAR" });
+
+  const forBuy = (await listCompatibleRequestsForProperty(agent.profile.id, buyProperty.id)).find((r) => r.id === buying.id)!;
+  const forRent = (await listCompatibleRequestsForProperty(agent.profile.id, rentProperty.id)).find((r) => r.id === renting.id)!;
+  assert.equal(forBuy.unlockCost, 10);
+  assert.equal(forRent.unlockCost, 2);
+});
+
+test("cada solicitud trae las razones de por qué coincide, y nunca la lista interna de compras", async () => {
+  const agent = await makeAgent();
+  const property = await makeMatchingProperty(agent.profile.id);
+  const { request } = await makeBuyerWithRequest({ sector: "La Carolina" });
+  const result = (await listCompatibleRequestsForProperty(agent.profile.id, property.id)).find((r) => r.id === request.id)!;
+  assert.ok(result.reasons.length >= 2);
+  assert.equal(result.reasons.find((r) => r.key === "sector")!.text, "Otro sector (pide La Carolina)");
+  assert.ok(!("purchases" in result));
 });

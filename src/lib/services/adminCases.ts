@@ -284,6 +284,7 @@ export async function getRefundCaseForAdmin(params: {
         status: lead.status,
         purchasedAt: lead.purchasedAt,
         request: {
+          id: lead.requestId,
           operationType: lead.request.operationType,
           propertyType: lead.request.propertyType,
           provincia: lead.request.provincia,

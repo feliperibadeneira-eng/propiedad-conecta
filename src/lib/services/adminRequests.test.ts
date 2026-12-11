@@ -6,6 +6,7 @@ import { prisma } from "../db";
 import { hashPassword } from "../password";
 import { listAllRequests } from "./admin";
 import { parseAdminRequestFilters } from "../adminRequestFilters";
+import { requestCode } from "../requestCode";
 
 const RUN_ID = Date.now().toString(36);
 // Una ciudad propia de esta corrida aísla estas pruebas del resto de la base.
@@ -129,4 +130,12 @@ test("el buscador encuentra por nombre, correo y teléfono del comprador", async
 test("ordena por más recientes o más antiguas", async () => {
   assert.deepEqual(await list({ sort: "recientes" }), [ids.c, ids.b, ids.a]);
   assert.deepEqual(await list({ sort: "antiguas" }), [ids.a, ids.b, ids.c]);
+});
+
+test("el buscador encuentra una solicitud por su código, con o sin «#» y en mayúsculas o minúsculas", async () => {
+  const code = requestCode(ids.b);
+  for (const search of [code, code.toLowerCase(), `#${code}`, `Solicitud #${code}`]) {
+    assert.deepEqual(await list({ search }), [ids.b], search);
+  }
+  assert.deepEqual(await list({ search: "ffffffff" }), []);
 });

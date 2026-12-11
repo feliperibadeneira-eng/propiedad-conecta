@@ -24,6 +24,9 @@ export type LeadFilters = {
   priceMin?: number;
   priceMax?: number;
   bedrooms?: number;
+  // Código de solicitud ya validado (8 caracteres en minúsculas): busca por el
+  // comienzo del id.
+  code?: string;
 };
 
 export type LeadSort = "recientes" | "compatibilidad" | "intencion";
@@ -75,7 +78,13 @@ export async function getAvailableRequestsForAgent(
   const requests = await prisma.propertyRequest.findMany({
     where: {
       status: { in: ["BUSCANDO", "EN_PROCESO"] },
-      id: excludeIds.length ? { notIn: excludeIds } : undefined,
+      id:
+        excludeIds.length || filters.code
+          ? {
+              ...(excludeIds.length ? { notIn: excludeIds } : {}),
+              ...(filters.code ? { startsWith: filters.code } : {}),
+            }
+          : undefined,
       operationType: filters.operationType,
       propertyType: filters.propertyType,
       ciudad: filters.ciudad
@@ -139,6 +148,16 @@ export async function getAvailableRequestsForAgent(
   });
 
   return sorted;
+}
+
+// Para decirle al agente que buscó un código que ya desbloqueó: la solicitud está en
+// «Mis leads», no en el marketplace. Solo mira las compras de ESTE agente, así que no
+// revela nada de solicitudes ajenas.
+export async function findOwnPurchaseByRequestCode(agentProfileId: string, code: string) {
+  return prisma.leadPurchase.findFirst({
+    where: { agentId: agentProfileId, requestId: { startsWith: code } },
+    select: { requestId: true },
+  });
 }
 
 export async function getRequestForAgentDetail(

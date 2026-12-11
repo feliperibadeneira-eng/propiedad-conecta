@@ -1,3 +1,4 @@
+import { requestCode } from "@/lib/requestCode";
 import { Fragment } from "react";
 import Link from "next/link";
 import { notFound } from "next/navigation";
@@ -105,6 +106,7 @@ export default async function AdminRefundCasePage({
         <h1 className="mt-3 text-2xl font-bold tracking-tight">
           Caso de devolución · Lead #{lead.id.slice(0, 8).toUpperCase()}
         </h1>
+        <p className="mt-1 text-xs text-muted-2">SOLICITUD #{requestCode(lead.request.id)}</p>
         <p className="mt-1 text-sm text-muted">
           Vista de solo lectura para revisar el caso. No cambia lo que ven las partes
           (los mensajes no se marcan como leídos) y esta consulta queda registrada
