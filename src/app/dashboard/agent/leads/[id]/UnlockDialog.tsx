@@ -20,7 +20,7 @@ export function UnlockDialog({
 }) {
   const dialogRef = useRef<HTMLDialogElement>(null);
   const [state, formAction, pending] = useActionState(
-    unlockLeadAction.bind(null, requestId, propertyId),
+    unlockLeadAction.bind(null, requestId, propertyId, unlockCost),
     initialState,
   );
   const plural = unlockCost !== 1 ? "s" : "";

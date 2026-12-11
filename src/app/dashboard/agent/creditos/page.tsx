@@ -1,7 +1,7 @@
 import { requireAgent } from "@/lib/auth";
-import { listCreditLedger, getUnlockCost } from "@/lib/services/credits";
+import { listCreditLedger, getUnlockCosts } from "@/lib/services/credits";
 import { listCreditPurchasesForAgent } from "@/lib/services/creditPurchases";
-import { CREDIT_PACKAGES } from "@/lib/services/creditPackages";
+import { getCreditPackages, PACKAGE_NAMES, PACKAGE_ORDER } from "@/lib/services/creditPackages";
 import { getPaymentInstructions, getPayphoneLinks, getDeunaQrImage } from "@/lib/settings";
 import { DashboardHeader } from "@/components/DashboardHeader";
 import { Card } from "@/components/ui/Card";
@@ -11,31 +11,31 @@ import { formatDate, formatUSD } from "@/lib/format";
 import { CREDIT_PURCHASE_STATUS_LABELS } from "@/lib/enums";
 import { AGENT_NAV_LINKS } from "../nav";
 import { BuyCreditsDialog } from "./BuyCreditsDialog";
-import type { CreditPackageType } from "@/generated/prisma/enums";
 
 export const dynamic = "force-dynamic";
-
-const PACKAGE_ORDER: CreditPackageType[] = ["STARTER", "PRO", "PREMIUM"];
 
 export default async function AgentCreditsPage() {
   const user = await requireAgent();
   // Viene de la sesión (requireAgent() arriba) — no se vuelve a pedir el
   // AgentProfile por id.
   const creditsBalance = user.agentCreditsBalance ?? 0;
-  const [ledger, purchases, paymentInstructions, payphoneLinks, deunaQrImage] =
-    await Promise.all([
-      listCreditLedger(user.agentProfileId!, 30),
-      listCreditPurchasesForAgent(user.agentProfileId!),
-      getPaymentInstructions(),
-      getPayphoneLinks(),
-      getDeunaQrImage(),
-    ]);
-
-  const payphoneLinkByPackage: Record<CreditPackageType, string> = {
-    STARTER: payphoneLinks.credits10,
-    PRO: payphoneLinks.credits50,
-    PREMIUM: payphoneLinks.credits100,
-  };
+  const [
+    ledger,
+    purchases,
+    paymentInstructions,
+    payphoneLinkByPackage,
+    deunaQrImage,
+    packages,
+    unlockCosts,
+  ] = await Promise.all([
+    listCreditLedger(user.agentProfileId!, 30),
+    listCreditPurchasesForAgent(user.agentProfileId!),
+    getPaymentInstructions(),
+    getPayphoneLinks(),
+    getDeunaQrImage(),
+    getCreditPackages(),
+    getUnlockCosts(),
+  ]);
 
   return (
     <>
@@ -61,13 +61,13 @@ export default async function AgentCreditsPage() {
             contacto de personas que están buscando una propiedad.
           </p>
           <p className="mt-2 text-sm text-muted">
-            <strong>Comprar</strong> → {getUnlockCost("COMPRAR")} créditos ·{" "}
-            <strong>Alquilar</strong> → {getUnlockCost("ALQUILAR")} créditos
+            <strong>Comprar</strong> → {unlockCosts.COMPRAR} créditos ·{" "}
+            <strong>Alquilar</strong> → {unlockCosts.ALQUILAR} créditos
           </p>
 
           <div className="mt-5 grid gap-4 sm:grid-cols-3">
             {PACKAGE_ORDER.map((key) => {
-              const pkg = CREDIT_PACKAGES[key];
+              const pkg = packages[key];
               return (
                 <Card
                   key={key}
@@ -138,7 +138,7 @@ export default async function AgentCreditsPage() {
               <tbody>
                 {purchases.map((p) => (
                   <tr key={p.id} className="border-t border-border">
-                    <td className="py-2.5">{CREDIT_PACKAGES[p.package].name}</td>
+                    <td className="py-2.5">{PACKAGE_NAMES[p.package]}</td>
                     <td className="py-2.5">{formatUSD(p.amount)}</td>
                     <td className="py-2.5">{p.credits}</td>
                     <td className="py-2.5">{formatDate(p.createdAt)}</td>

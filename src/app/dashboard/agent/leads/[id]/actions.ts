@@ -18,6 +18,8 @@ export type UnlockState = { error?: string };
 export async function unlockLeadAction(
   requestId: string,
   propertyId: string | undefined,
+  // El costo que mostraba el diálogo; si ya cambió, no se cobra otro.
+  expectedCost: number,
   _prev: UnlockState,
   _formData: FormData,
 ): Promise<UnlockState> {
@@ -29,6 +31,7 @@ export async function unlockLeadAction(
       agentProfileId: user.agentProfileId!,
       requestId,
       propertyId,
+      expectedCost,
     });
   } catch (e) {
     if (e instanceof PurchaseError) return { error: e.message };

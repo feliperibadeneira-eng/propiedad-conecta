@@ -1,7 +1,7 @@
 import { prisma } from "@/lib/db";
 import { calculateMatchScore } from "@/lib/services/matching";
 import { computeTrustSignals, computeTrustSignalsBatch } from "@/lib/services/trustSignals";
-import { getUnlockCost } from "@/lib/services/credits";
+import { getUnlockCost, getUnlockCosts } from "@/lib/services/credits";
 import { OCCUPYING_STATUSES } from "@/lib/services/constants";
 import { withAgentContactGate } from "@/lib/services/contactAccess";
 import type { OperationType, PropertyType } from "@/generated/prisma/enums";
@@ -116,6 +116,7 @@ export async function getAvailableRequestsForAgent(
   // Antes: computeTrustSignals(r) por fila → 2×N consultas (N = resultados).
   // Ahora: una sola consulta por lote para todas las filas a la vez.
   const trustSignalsByRequest = await computeTrustSignalsBatch(withSlots);
+  const unlockCosts = await getUnlockCosts();
 
   const enriched = withSlots.map((r) => ({
     ...r,
@@ -131,7 +132,7 @@ export async function getAvailableRequestsForAgent(
         : null,
     ),
     intentScore: intentScore(r),
-    unlockCost: getUnlockCost(r.operationType),
+    unlockCost: unlockCosts[r.operationType],
     trustSignals: trustSignalsByRequest.get(r.id) ?? [],
   }));
 
@@ -197,7 +198,7 @@ export async function getRequestForAgentDetail(
     availableSlots: request.maxAgents - occupied,
     alreadyPurchasedByThisAgent,
     agentCreditsBalance: agentMatchProfile?.creditsBalance ?? 0,
-    unlockCost: getUnlockCost(request.operationType),
+    unlockCost: await getUnlockCost(request.operationType),
     trustSignals: await computeTrustSignals(request),
     isPurchasable:
       !alreadyPurchasedByThisAgent &&

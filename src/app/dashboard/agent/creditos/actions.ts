@@ -3,6 +3,8 @@
 import { revalidatePath } from "next/cache";
 import { requireAgent } from "@/lib/auth";
 import { createCreditPurchaseRequest } from "@/lib/services/creditPurchases";
+import { PurchaseError } from "@/lib/services/purchase";
+import { parseWholeNumber, PRICING_LIMITS } from "@/lib/pricing";
 import { parseImageFormFile } from "@/lib/imageUpload";
 import type { CreditPackageType } from "@/generated/prisma/enums";
 
@@ -30,7 +32,18 @@ export async function submitCreditPurchaseAction(
     return { error: "Debes adjuntar una imagen del comprobante de pago." };
   }
 
-  await createCreditPurchaseRequest(user.agentProfileId!, packageKey, receipt);
+  // El precio y los créditos que mostraba el diálogo. Si faltan (una
+  // pantalla abierta antes de esta versión), se usa lo vigente sin comparar.
+  const price = parseWholeNumber(formData.get("expectedPrice"), PRICING_LIMITS.packagePrice);
+  const credits = parseWholeNumber(formData.get("expectedCredits"), PRICING_LIMITS.packageCredits);
+  const expected = price !== null && credits !== null ? { price, credits } : undefined;
+
+  try {
+    await createCreditPurchaseRequest(user.agentProfileId!, packageKey, receipt, expected);
+  } catch (e) {
+    if (e instanceof PurchaseError) return { error: e.message };
+    throw e;
+  }
   revalidatePath("/dashboard/agent/creditos");
   return { success: true };
 }
