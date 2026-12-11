@@ -5,6 +5,7 @@ import { Badge } from "@/components/ui/Badge";
 import { formatUSD, formatRelativeTime } from "@/lib/format";
 import { PROPERTY_TYPE_LABELS } from "@/lib/enums";
 import { matchLabel } from "@/lib/services/matching";
+import { requestCode } from "@/lib/requestCode";
 import type { PropertyType } from "@/generated/prisma/enums";
 import type { TrustSignal } from "@/lib/services/trustSignals";
 
@@ -42,7 +43,8 @@ export function LeadCard({
   return (
     <Link href={`/dashboard/agent/leads/${id}`}>
       <Card interactive className="p-5">
-        <div className="flex items-start justify-between gap-3">
+        <p className="text-xs text-muted-2">SOLICITUD #{requestCode(id)}</p>
+        <div className="mt-0.5 flex items-start justify-between gap-3">
           <p className="font-semibold">
             {PROPERTY_TYPE_LABELS[propertyType]} en {ciudad}
           </p>

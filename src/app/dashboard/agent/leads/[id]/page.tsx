@@ -16,6 +16,14 @@ import {
   formatFeatureBadge,
 } from "@/lib/enums";
 import { matchLabel } from "@/lib/services/matching";
+import {
+  calculatePropertyMatchScore,
+  explainPropertyMatch,
+  passesHardGates,
+  propertyMatchLabel,
+} from "@/lib/services/propertyMatching";
+import { MatchReasons } from "@/components/MatchReasons";
+import { requestCode } from "@/lib/requestCode";
 import { AGENT_NAV_LINKS } from "../../nav";
 import { UnlockDialog } from "./UnlockDialog";
 
@@ -57,6 +65,17 @@ export default async function AgentLeadDetailPage({
     ? await getAgentPropertyDetail(user.agentProfileId!, propertyId)
     : null;
 
+  // Si llegó desde «Solicitudes compatibles» de una de sus propiedades, lo que le sirve
+  // es qué tanto encaja ESA propiedad (no el puntaje de su perfil general). Si la
+  // propiedad no es del mismo tipo, operación y ciudad, no hay nada que comparar.
+  const propertyMatch =
+    originProperty && passesHardGates(originProperty, request)
+      ? {
+          score: calculatePropertyMatchScore(originProperty, request),
+          reasons: explainPropertyMatch(originProperty, request),
+        }
+      : null;
+
   await logEvent("lead_viewed", {
     userId: user.id,
     requestId: request.id,
@@ -75,17 +94,25 @@ export default async function AgentLeadDetailPage({
           <h1 className="text-2xl font-bold tracking-tight">
             {PROPERTY_TYPE_LABELS[request.propertyType]} en {request.ciudad}
           </h1>
-          <Badge tone="accent">
-            {request.matchScore}% · {matchLabel(request.matchScore)}
-          </Badge>
+          {propertyMatch ? (
+            // "pts", nunca "%": es un ranking de compatibilidad, no una probabilidad.
+            <Badge tone="accent">
+              {propertyMatch.score} pts · {propertyMatchLabel(propertyMatch.score)}
+            </Badge>
+          ) : (
+            <Badge tone="accent">
+              {request.matchScore}% · {matchLabel(request.matchScore)}
+            </Badge>
+          )}
         </div>
         <p className="mt-1 text-sm text-muted-2">
-          Publicado {formatRelativeTime(request.createdAt)}
+          Solicitud #{requestCode(request.id)} · Publicado {formatRelativeTime(request.createdAt)}
         </p>
 
         {originProperty && (
           <Card className="mt-5 border-accent/30 bg-accent/5 p-4 text-sm">
             Vas a contactar por tu propiedad: <strong>{originProperty.title}</strong>
+            {propertyMatch && <MatchReasons reasons={propertyMatch.reasons} />}
           </Card>
         )}
 

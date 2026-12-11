@@ -670,6 +670,20 @@ rol `ADMIN`: eso no demuestra que puedas entrar con ella.
         trae «¿Ya tienes cuenta? Ingresa». Con sesión de agente, lleva al marketplace, y
         abrir `/agente/registro` redirige al marketplace.
 
+- [ ] Solicitudes compatibles y código de solicitud (solo cambia la interfaz y las
+      consultas: no lleva migración ni `deploy:authorize`):
+  - [ ] Como agente, en una propiedad disponible, «Ver solicitudes compatibles»: cada tarjeta
+        muestra «SOLICITUD #…», el tipo de propiedad, por qué coincide, el costo de
+        desbloqueo y los cupos libres («2 de 3»). Una solicitud que ya desbloqueaste no
+        aparece, ni tampoco una que ya no tiene cupos.
+  - [ ] Abrir una de esas tarjetas: la ficha muestra los puntos de esa propiedad («85 pts»,
+        no «%») y las mismas razones.
+  - [ ] En el marketplace, escribir un código en «Código de solicitud» (con o sin «#»): sale
+        esa solicitud. Con el código de una que ya desbloqueaste avisa y enlaza a «Mis
+        leads»; con letras inventadas avisa que no es válido.
+  - [ ] Como administrador, en «Solicitudes», buscar por ese código: aparece la solicitud, y
+        el código también se ve en cada solicitud y en las devoluciones.
+
 - [ ] Saludo sugerido en el chat y respuesta de administración en las devoluciones (solo
       cambia la interfaz: no lleva migración ni `deploy:authorize`):
   - [ ] Como agente, abrir un lead sin mensajes: la barra del chat trae un saludo con tu

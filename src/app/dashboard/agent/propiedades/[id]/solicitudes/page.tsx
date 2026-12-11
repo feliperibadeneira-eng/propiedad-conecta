@@ -39,7 +39,8 @@ export default async function PropertyCompatibleRequestsPage({
         <h1 className="mt-2 text-2xl font-bold tracking-tight">Solicitudes compatibles</h1>
         <p className="mt-1 text-sm text-muted">
           Compradores cuya solicitud podría encajar con esta propiedad. El nombre, teléfono y
-          email del comprador permanecen ocultos hasta que desbloquees el contacto.
+          email del comprador permanecen ocultos hasta que desbloquees el contacto. No aparecen las
+          solicitudes que ya desbloqueaste ni las que ya no tienen cupos libres.
         </p>
 
         {property.status !== "DISPONIBLE" ? (

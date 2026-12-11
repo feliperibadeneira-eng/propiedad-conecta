@@ -17,6 +17,7 @@ import {
   REQUEST_STATUS_LABELS,
   LEAD_PURCHASE_STATUS_LABELS,
 } from "@/lib/enums";
+import { requestCode } from "@/lib/requestCode";
 import { adminNavLinks } from "../nav";
 import { adminSetStatusAction, adminReactivateAction } from "./actions";
 import type { RequestStatus } from "@/generated/prisma/enums";
@@ -52,7 +53,7 @@ export default async function AdminRequestsPage({
               name="search"
               label="Buscar"
               value={filters.search}
-              placeholder="Nombre, correo o teléfono"
+              placeholder="Nombre, correo, teléfono o código"
             />
             <SelectFilter name="status" label="Estado" options={REQUEST_STATUS_LABELS} value={filters.status} />
             <SelectFilter
@@ -95,6 +96,7 @@ export default async function AdminRequestsPage({
             <Card key={r.id} className="p-5">
               <div className="flex flex-wrap items-center justify-between gap-3">
                 <div>
+                  <p className="text-xs text-muted-2">SOLICITUD #{requestCode(r.id)}</p>
                   <p className="font-semibold">
                     {PROPERTY_TYPE_LABELS[r.propertyType]} en {r.ciudad}
                     {r.sector ? ` · ${r.sector}` : ""}

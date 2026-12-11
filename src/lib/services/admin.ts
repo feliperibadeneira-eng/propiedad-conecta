@@ -3,6 +3,7 @@ import { logAudit } from "@/lib/services/audit";
 import { isDemoEmail } from "@/lib/demoMode";
 import { ADMIN_EVIDENCE_SELECT } from "@/lib/services/evidence";
 import { OCCUPYING_STATUSES } from "@/lib/services/constants";
+import { parseRequestCode } from "@/lib/requestCode";
 import type { AdminRequestFilters } from "@/lib/adminRequestFilters";
 import type { RequestStatus, UserRole, OperationType } from "@/generated/prisma/enums";
 
@@ -66,6 +67,7 @@ export async function setUserActive(
 export async function listAllRequests(filters: AdminRequestFilters) {
   const text = (contains: string) => ({ contains, mode: "insensitive" as const });
   const { search } = filters;
+  const code = parseRequestCode(search);
   const requests = await prisma.propertyRequest.findMany({
     where: {
       status: filters.status,
@@ -81,6 +83,7 @@ export async function listAllRequests(filters: AdminRequestFilters) {
             { contactName: text(search) },
             { contactEmail: text(search) },
             { contactPhone: text(search) },
+            ...(code ? [{ id: { startsWith: code } }] : []),
             { buyer: { user: { OR: [{ name: text(search) }, { email: text(search) }] } } },
           ]
         : undefined,

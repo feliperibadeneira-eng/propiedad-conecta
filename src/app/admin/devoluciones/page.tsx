@@ -1,3 +1,4 @@
+import { requestCode } from "@/lib/requestCode";
 import Link from "next/link";
 import { requireAdmin } from "@/lib/auth";
 import { listRefundRequests } from "@/lib/services/admin";
@@ -71,7 +72,8 @@ export default async function AdminRefundsPage() {
                 <div className="flex flex-wrap items-start justify-between gap-3">
                   <div>
                     <p className="text-xs text-muted-2">
-                      LEAD #{r.leadPurchaseId.slice(0, 8).toUpperCase()}
+                      LEAD #{r.leadPurchaseId.slice(0, 8).toUpperCase()} · SOLICITUD #
+                      {requestCode(r.leadPurchase.requestId)}
                     </p>
                     <p className="font-semibold">
                       {PROPERTY_TYPE_LABELS[r.leadPurchase.request.propertyType]} en{" "}
