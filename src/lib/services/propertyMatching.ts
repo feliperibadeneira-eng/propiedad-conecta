@@ -1,5 +1,5 @@
 import { prisma } from "@/lib/db";
-import { getUnlockCost } from "@/lib/services/credits";
+import { getUnlockCosts } from "@/lib/services/credits";
 import { OCCUPYING_STATUSES } from "@/lib/services/constants";
 import type { OperationType, PropertyType, RequestStatus } from "@/generated/prisma/enums";
 
@@ -363,12 +363,13 @@ export async function listCompatibleRequestsForProperty(
     },
   });
 
+  const unlockCosts = await getUnlockCosts();
   return requests
     .map(({ purchases, ...request }) => ({
       ...request,
       matchScore: calculatePropertyMatchScore(property, request),
       reasons: explainPropertyMatch(property, request),
-      unlockCost: getUnlockCost(request.operationType),
+      unlockCost: unlockCosts[request.operationType],
       availableSlots:
         request.maxAgents - purchases.filter((p) => OCCUPYING_STATUSES.includes(p.status)).length,
     }))

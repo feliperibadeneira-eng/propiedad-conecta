@@ -840,6 +840,9 @@ export async function purchaseWithCredits(params: {
   // Propiedad desde la que se originó este desbloqueo (opcional — ver
   // assertPropertyOwnership). Nunca participa en el costo del unlock.
   propertyId?: string;
+  // El costo que el agente VIO en pantalla (opcional). El administrador puede
+  // cambiarlo: si ya no coincide, no se cobra otra cantidad sin avisar.
+  expectedCost?: number;
 }) {
   // Fuera de la transacción a propósito, igual que getReactivationHours en
   // reactivateLeadPurchase: nunca se llama a prisma.* (fuera de tx.*) con
@@ -859,7 +862,14 @@ export async function purchaseWithCredits(params: {
     if (params.propertyId) {
       await assertPropertyOwnership(tx, params.propertyId, params.agentProfileId);
     }
-    const cost = getUnlockCost(request.operationType);
+    // El costo vigente se lee dentro de la transacción: es el que se cobra
+    // y el que queda guardado en el pago y el ledger.
+    const cost = await getUnlockCost(request.operationType, tx);
+    if (params.expectedCost !== undefined && params.expectedCost !== cost) {
+      throw new PurchaseError(
+        `El costo de esta solicitud cambió: ahora son ${cost} crédito${cost !== 1 ? "s" : ""}. Recarga la página para ver el costo actual y vuelve a confirmar.`,
+      );
+    }
 
     // Verificar y descontar créditos de forma atómica: el update solo
     // aplica si el saldo alcanza, así que dos clics simultáneos no pueden

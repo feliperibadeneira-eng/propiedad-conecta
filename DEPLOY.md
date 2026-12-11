@@ -670,6 +670,25 @@ rol `ADMIN`: eso no demuestra que puedas entrar con ella.
         trae «¿Ya tienes cuenta? Ingresa». Con sesión de agente, lleva al marketplace, y
         abrir `/agente/registro` redirige al marketplace.
 
+- [ ] Costos y paquetes de créditos editables (no lleva migración ni `deploy:authorize`:
+      usa la configuración que ya existe, y los valores de fábrica son los de hoy):
+  - [ ] Como administrador, en «Configuración» aparecen «Costo de desbloquear una solicitud»
+        (10 para comprar, 2 para alquilar) y «Paquetes de créditos» (Starter $10 y 10
+        créditos, Pro $40 y 50, Premium $75 y 100). Cada paquete trae su link de PayPhone, y
+        los links que ya tenías cargados siguen ahí.
+  - [ ] Escribir un valor que no sirve (cero, o un número con decimales) y guardar: avisa qué
+        campo está mal y no guarda nada, ni siquiera lo demás del formulario. Si el
+        navegador lo frena antes de enviar, también está bien.
+  - [ ] Cambiar el costo de alquilar y guardar: sale «Configuración guardada». Como agente, en
+        «Mis créditos» y en una solicitud de alquiler se ve el costo nuevo. Dejarlo como estaba.
+  - [ ] Cambiar el precio de un paquete sin tocar su link de PayPhone: al guardar sale el aviso
+        de que ese link sigue cobrando el monto anterior. Pegar un link nuevo del mismo
+        paquete hace que el aviso no salga. Dejarlo como estaba.
+  - [ ] Si hay una compra de créditos pendiente de antes de un cambio, en «Compras de
+        créditos» sigue mostrando el precio y los créditos con que se pidió.
+  - [ ] Al terminar las pruebas, dejar todo como estaba (10 y 2 créditos; $10 por 10, $40 por
+        50, $75 por 100).
+
 - [ ] Solicitudes compatibles y código de solicitud (solo cambia la interfaz y las
       consultas: no lleva migración ni `deploy:authorize`):
   - [ ] Como agente, en una propiedad disponible, «Ver solicitudes compatibles»: cada tarjeta

@@ -1,15 +1,9 @@
 import { prisma } from "@/lib/db";
 import { PurchaseError } from "@/lib/services/purchase";
-import { getCreditPackage } from "@/lib/services/creditPackages";
+import { getCreditPackage, PACKAGE_NAMES } from "@/lib/services/creditPackages";
 import { logAudit } from "@/lib/services/audit";
 import { notify } from "@/lib/services/notifications";
 import type { CreditPackageType } from "@/generated/prisma/enums";
-
-const PACKAGE_LABELS: Record<CreditPackageType, string> = {
-  STARTER: "Starter",
-  PRO: "Pro",
-  PREMIUM: "Premium",
-};
 
 // Sección 4: el agente elige un paquete y lo manda a revisión. NO se
 // acredita ningún crédito acá — eso solo pasa en approveCreditPurchase.
@@ -20,8 +14,18 @@ export async function createCreditPurchaseRequest(
   agentProfileId: string,
   packageKey: CreditPackageType,
   receipt: { data: Uint8Array<ArrayBuffer>; mimeType: string },
+  // Lo que el agente VIO en pantalla al pagar (opcional). El precio y los
+  // créditos los edita el administrador: si cambiaron mientras el agente
+  // tenía el diálogo abierto, la solicitud no se crea con valores distintos
+  // a los que pagó — acreditaría de más (o de menos) sin que nadie lo note.
+  expected?: { price: number; credits: number },
 ) {
-  const pkg = getCreditPackage(packageKey);
+  const pkg = await getCreditPackage(packageKey);
+  if (expected && (expected.price !== pkg.price || expected.credits !== pkg.credits)) {
+    throw new PurchaseError(
+      "El precio o los créditos de este paquete cambiaron mientras tenías esta pantalla abierta. Si ya pagaste, escríbele al administrador con tu comprobante; si no, recarga la página y revisa los valores actuales.",
+    );
+  }
   const request = await prisma.creditPurchaseRequest.create({
     data: {
       agentId: agentProfileId,
@@ -101,7 +105,7 @@ export async function approveCreditPurchase(
         amount: purchase.credits,
         balanceAfter: agentAfter.creditsBalance,
         reason: "CREDIT_PURCHASE_APPROVED",
-        description: `Compra de paquete ${PACKAGE_LABELS[purchase.package]}`,
+        description: `Compra de paquete ${PACKAGE_NAMES[purchase.package]}`,
         creditPurchaseRequestId: purchase.id,
       },
     });
@@ -123,7 +127,7 @@ export async function approveCreditPurchase(
     agent.user.id,
     "credit_purchase_approved",
     "Tu compra de créditos fue aprobada",
-    `Se acreditaron ${result.credits} créditos a tu cuenta (paquete ${PACKAGE_LABELS[result.package]}).`,
+    `Se acreditaron ${result.credits} créditos a tu cuenta (paquete ${PACKAGE_NAMES[result.package]}).`,
   );
 
   return result;

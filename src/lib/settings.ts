@@ -1,4 +1,4 @@
-import { prisma } from "@/lib/db";
+import { prisma, type Db } from "@/lib/db";
 
 // Configuración editable desde /admin (sección 25). Todo tiene un default
 // razonable para que el seed y el modo demo funcionen sin tocar nada.
@@ -18,19 +18,35 @@ export const SETTINGS = {
   // por defecto a propósito — nunca inventamos datos bancarios; el admin
   // los carga desde /admin/configuracion cuando los tenga.
   paymentInstructions: { key: "payment_instructions", default: "" },
-  // Métodos de pago manuales (sección 4): links de PayPhone, uno por
-  // paquete de créditos (no por tier de lead — ese sistema ya no existe).
-  // El admin los sobreescribe desde /admin/configuracion; estos son solo
-  // el valor inicial.
-  payphoneLink10Credits: {
+  // Costo en créditos de desbloquear un lead según el tipo de operación
+  // (sección 6). Solo afecta desbloqueos NUEVOS: cada compra guarda lo que
+  // costó y una devolución devuelve esa misma cantidad.
+  unlockCostComprar: { key: "unlock_cost_comprar", default: "10" },
+  unlockCostAlquilar: { key: "unlock_cost_alquilar", default: "2" },
+  // Paquetes de créditos (sección 4): precio en dólares y créditos de cada
+  // uno. Los nombres son fijos (ver creditPackages.ts). Una solicitud de
+  // compra ya enviada conserva el precio y los créditos con que se pidió.
+  packageStarterPrice: { key: "package_starter_price", default: "10" },
+  packageStarterCredits: { key: "package_starter_credits", default: "10" },
+  packageProPrice: { key: "package_pro_price", default: "40" },
+  packageProCredits: { key: "package_pro_credits", default: "50" },
+  packagePremiumPrice: { key: "package_premium_price", default: "75" },
+  packagePremiumCredits: { key: "package_premium_credits", default: "100" },
+  // Métodos de pago manuales (sección 4): un link de PayPhone por paquete.
+  // Las claves guardadas llevan el nombre antiguo (10/50/100 créditos) a
+  // propósito: así se conserva lo que el admin ya cargó, sin migración. Lo
+  // que cuenta es el paquete (Starter, Pro, Premium), no la cifra del nombre.
+  // El admin los sobreescribe desde /admin/configuracion; estos son solo el
+  // valor inicial.
+  payphoneLinkStarter: {
     key: "payphone_link_10_credits",
     default: "https://ppls.me/GMY14Vt2zYcA2ektzF6lOw",
   },
-  payphoneLink50Credits: {
+  payphoneLinkPro: {
     key: "payphone_link_50_credits",
     default: "https://ppls.me/abWuKKDX48Zju3MywJVU0g",
   },
-  payphoneLink100Credits: {
+  payphoneLinkPremium: {
     key: "payphone_link_100_credits",
     default: "https://ppls.me/m6mP2fOPz6BISVbyN8D54g",
   },
@@ -43,11 +59,25 @@ export const SETTINGS = {
   },
 } as const;
 
-type SettingDef = (typeof SETTINGS)[keyof typeof SETTINGS];
+export type SettingDef = (typeof SETTINGS)[keyof typeof SETTINGS];
 
 async function getSetting(def: SettingDef): Promise<string> {
   const row = await prisma.adminSetting.findUnique({ where: { key: def.key } });
   return row?.value ?? def.default;
+}
+
+// Varios ajustes en una sola consulta (con su valor por defecto si no hay
+// fila). Acepta el `tx` de una transacción abierta para leer dentro de ella.
+export async function getSettingValues(
+  defs: readonly SettingDef[],
+  db: Db = prisma,
+): Promise<Record<string, string>> {
+  const rows = await db.adminSetting.findMany({
+    where: { key: { in: defs.map((d) => d.key) } },
+    select: { key: true, value: true },
+  });
+  const stored = new Map(rows.map((r) => [r.key, r.value]));
+  return Object.fromEntries(defs.map((d) => [d.key, stored.get(d.key) ?? d.default]));
 }
 
 export async function getSettingNumber(def: SettingDef): Promise<number> {
@@ -96,17 +126,15 @@ export async function getPaymentInstructions(): Promise<string> {
   return getSetting(SETTINGS.paymentInstructions);
 }
 
-export async function getPayphoneLinks(): Promise<{
-  credits10: string;
-  credits50: string;
-  credits100: string;
-}> {
-  const [credits10, credits50, credits100] = await Promise.all([
-    getSetting(SETTINGS.payphoneLink10Credits),
-    getSetting(SETTINGS.payphoneLink50Credits),
-    getSetting(SETTINGS.payphoneLink100Credits),
+export async function getPayphoneLinks(): Promise<
+  Record<"STARTER" | "PRO" | "PREMIUM", string>
+> {
+  const [STARTER, PRO, PREMIUM] = await Promise.all([
+    getSetting(SETTINGS.payphoneLinkStarter),
+    getSetting(SETTINGS.payphoneLinkPro),
+    getSetting(SETTINGS.payphoneLinkPremium),
   ]);
-  return { credits10, credits50, credits100 };
+  return { STARTER, PRO, PREMIUM };
 }
 
 export async function getDeunaQrImage(): Promise<string> {

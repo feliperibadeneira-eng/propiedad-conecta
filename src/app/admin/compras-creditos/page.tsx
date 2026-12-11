@@ -1,6 +1,6 @@
 import { requireAdmin } from "@/lib/auth";
 import { listAllCreditPurchases } from "@/lib/services/creditPurchases";
-import { CREDIT_PACKAGES } from "@/lib/services/creditPackages";
+import { PACKAGE_NAMES } from "@/lib/services/creditPackages";
 import { DashboardHeader } from "@/components/DashboardHeader";
 import { Card } from "@/components/ui/Card";
 import { Badge } from "@/components/ui/Badge";
@@ -52,7 +52,7 @@ export default async function AdminCreditPurchasesPage() {
                   <div>
                     <p className="font-semibold">{p.agent.user.name}</p>
                     <p className="text-sm text-muted">
-                      Paquete {CREDIT_PACKAGES[p.package].name} ·{" "}
+                      Paquete {PACKAGE_NAMES[p.package]} ·{" "}
                       {formatUSD(p.amount)} · {p.credits} créditos
                     </p>
                     <p className="mt-1 text-xs text-muted-2">
@@ -101,7 +101,7 @@ export default async function AdminCreditPurchasesPage() {
               {purchases.map((p) => (
                 <tr key={p.id} className="border-t border-border">
                   <td className="py-2.5">{p.agent.user.name}</td>
-                  <td className="py-2.5">{CREDIT_PACKAGES[p.package].name}</td>
+                  <td className="py-2.5">{PACKAGE_NAMES[p.package]}</td>
                   <td className="py-2.5">{formatUSD(p.amount)}</td>
                   <td className="py-2.5">{p.credits}</td>
                   <td className="py-2.5">{formatDate(p.createdAt)}</td>

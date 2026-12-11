@@ -65,6 +65,8 @@ export function BuyCreditsDialog({
             className="p-6"
             encType="multipart/form-data"
           >
+            <input type="hidden" name="expectedPrice" value={price} />
+            <input type="hidden" name="expectedCredits" value={credits} />
             <h2 className="text-lg font-bold">Completa tu pago</h2>
             <div className="mt-3 flex items-center justify-between rounded-control bg-surface-hover px-4 py-3">
               <span className="text-sm text-muted">

@@ -194,12 +194,12 @@ test("un agente sin créditos no puede desbloquear un lead", async () => {
   assert.equal(detail, null, "no debe existir un LeadPurchase para este par");
 });
 
-test("una solicitud de compra cuesta 10 créditos", () => {
-  assert.equal(getUnlockCost("COMPRAR"), 10);
+test("una solicitud de compra cuesta 10 créditos (valor de fábrica)", async () => {
+  assert.equal(await getUnlockCost("COMPRAR"), 10);
 });
 
-test("una solicitud de alquiler cuesta 2 créditos", () => {
-  assert.equal(getUnlockCost("ALQUILAR"), 2);
+test("una solicitud de alquiler cuesta 2 créditos (valor de fábrica)", async () => {
+  assert.equal(await getUnlockCost("ALQUILAR"), 2);
 });
 
 test("un agente con créditos puede desbloquear y se cobra lo correcto", async () => {
@@ -592,7 +592,7 @@ test("confirmPaymentById también guarda protectedUntil (mismo cálculo que purc
     data: {
       agentId: agent.profile.id,
       requestId: request.id,
-      amount: getUnlockCost(request.operationType),
+      amount: await getUnlockCost(request.operationType),
       status: "PENDING",
     },
   });
@@ -623,6 +623,26 @@ async function makeAgentWithWhatsapp(credits: number) {
     data: { whatsapp: "0998887777" },
   });
   return agent;
+}
+
+// Fija un ajuste de Configuración mientras corre `fn` y lo deja como estaba
+// (con su fila, o sin ella) pase lo que pase.
+async function withSetting(key: string, value: string, fn: () => Promise<void>) {
+  const previous = await prisma.adminSetting.findUnique({ where: { key } });
+  await prisma.adminSetting.upsert({
+    where: { key },
+    create: { key, value },
+    update: { value },
+  });
+  try {
+    await fn();
+  } finally {
+    if (previous) {
+      await prisma.adminSetting.update({ where: { key }, data: { value: previous.value } });
+    } else {
+      await prisma.adminSetting.deleteMany({ where: { key } });
+    }
+  }
 }
 
 async function setupPurchasedLead(agentCredits = 100) {
@@ -2113,4 +2133,113 @@ test("contacto externo: los mensajes de error que ve el agente usan «tú», no 
   for (const message of messages) {
     assert.doesNotMatch(message, /Elegí|tenés|Seleccioná|podés/i, message);
   }
+});
+
+// ---------- Costo de desbloqueo editable por el administrador ----------
+
+test("el costo que fija el administrador es el que se cobra, y queda guardado en la compra y el historial", async () => {
+  await withSetting("unlock_cost_comprar", "12", async () => {
+    const agent = await makeAgent(30);
+    const buyerReq = await makeBuyerRequest("COMPRAR");
+    createdRequestIds.push(buyerReq.request.id);
+
+    const purchase = await purchaseWithCredits({
+      agentUserId: agent.user.id,
+      agentProfileId: agent.profile.id,
+      requestId: buyerReq.request.id,
+    });
+
+    assert.equal(purchase.creditsUsed, 12);
+    const after = await prisma.agentProfile.findUniqueOrThrow({ where: { id: agent.profile.id } });
+    assert.equal(after.creditsBalance, 30 - 12);
+    const payment = await prisma.payment.findUniqueOrThrow({ where: { id: purchase.paymentId! } });
+    assert.equal(Number(payment.amount), 12);
+    const ledger = await prisma.creditLedgerEntry.findFirst({
+      where: { agentId: agent.profile.id, leadPurchaseId: purchase.id },
+    });
+    assert.equal(ledger?.amount, -12);
+  });
+});
+
+test("el costo de alquiler se edita aparte del de compra", async () => {
+  await withSetting("unlock_cost_alquilar", "3", async () => {
+    assert.equal(await getUnlockCost("ALQUILAR"), 3);
+    assert.equal(await getUnlockCost("COMPRAR"), 10);
+  });
+});
+
+test("un valor guardado que no sirve (texto, cero, negativo, decimal o enorme) vuelve al costo de fábrica", async () => {
+  for (const bad of ["abc", "0", "-5", "10.5", "9999", "", "  "]) {
+    await withSetting("unlock_cost_comprar", bad, async () => {
+      assert.equal(await getUnlockCost("COMPRAR"), 10, `valor guardado «${bad}»`);
+    });
+  }
+});
+
+test("cambiar el costo después NO altera lo ya comprado: la devolución devuelve lo que costó entonces", async () => {
+  const { agent, purchase } = await setupPurchasedLead(30);
+  assert.equal(purchase.creditsUsed, 10);
+  await markContactedLongAgo(purchase.id);
+  const admin = await prisma.user.create({
+    data: {
+      email: `test-admin-precio-${RUN_ID}-${createdUserIds.length}@test.local`,
+      passwordHash: await hashPassword("test12345"),
+      name: "Admin de prueba",
+      role: "ADMIN",
+    },
+  });
+  createdUserIds.push(admin.id);
+  const refund = await requestRefund({
+    agentProfileId: agent.profile.id,
+    agentUserId: agent.user.id,
+    leadPurchaseId: purchase.id,
+    category: "NO_RESPONSE",
+    reason: "No respondió",
+  });
+  await completeAuditFor(refund.id, admin.id);
+  const balanceBefore = (await prisma.agentProfile.findUniqueOrThrow({ where: { id: agent.profile.id } }))
+    .creditsBalance;
+
+  // El administrador sube el costo a 25 ANTES de aprobar la devolución.
+  await withSetting("unlock_cost_comprar", "25", async () => {
+    await approveRefund({ adminUserId: admin.id, refundRequestId: refund.id, decisionReason: "Verificado" });
+  });
+
+  const balanceAfter = (await prisma.agentProfile.findUniqueOrThrow({ where: { id: agent.profile.id } }))
+    .creditsBalance;
+  assert.equal(balanceAfter, balanceBefore + 10, "devuelve los 10 que costó, no los 25 de ahora");
+  const lp = await prisma.leadPurchase.findUniqueOrThrow({ where: { id: purchase.id } });
+  assert.equal(lp.creditsUsed, 10);
+});
+
+test("si el costo cambió desde que el agente lo vio, no se cobra ni se desbloquea nada", async () => {
+  const agent = await makeAgent(30);
+  const buyerReq = await makeBuyerRequest("COMPRAR");
+  createdRequestIds.push(buyerReq.request.id);
+
+  // El agente vio 7 créditos; hoy cuesta 10.
+  await assert.rejects(
+    purchaseWithCredits({
+      agentUserId: agent.user.id,
+      agentProfileId: agent.profile.id,
+      requestId: buyerReq.request.id,
+      expectedCost: 7,
+    }),
+    (e: unknown) => e instanceof PurchaseError && /cambió/.test(e.message) && /10 créditos/.test(e.message),
+  );
+  const profile = await prisma.agentProfile.findUniqueOrThrow({ where: { id: agent.profile.id } });
+  assert.equal(profile.creditsBalance, 30, "no se descontó nada");
+  const created = await prisma.leadPurchase.count({
+    where: { agentId: agent.profile.id, requestId: buyerReq.request.id },
+  });
+  assert.equal(created, 0);
+
+  // Con el costo correcto sí se desbloquea.
+  const purchase = await purchaseWithCredits({
+    agentUserId: agent.user.id,
+    agentProfileId: agent.profile.id,
+    requestId: buyerReq.request.id,
+    expectedCost: 10,
+  });
+  assert.equal(purchase.creditsUsed, 10);
 });
